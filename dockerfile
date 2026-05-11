@@ -1,10 +1,10 @@
 # ─── Stage 1: Build Java ───────────────────────────────────────
 FROM maven:3.9.6-eclipse-temurin-21 AS java-builder
 WORKDIR /app
-COPY pom.xml ./pom.xml
-COPY asr-api/pom.xml ./asr-api/pom.xml
-COPY temporal-worker/pom.xml ./temporal-worker/pom.xml
-COPY temporal-worker/src ./temporal-worker/src
+#COPY pom.xml ./pom.xml
+#COPY asr-api/pom.xml ./asr-api/pom.xml
+COPY pom.xml ./temporal-worker/pom.xml
+COPY src ./temporal-worker/src
 RUN mvn dependency:go-offline -q -pl temporal-worker -am
 RUN mvn clean package -DskipTests -q -pl temporal-worker -am
 
@@ -22,7 +22,7 @@ RUN apt-get update && apt-get install -y \
 WORKDIR /app
 
 COPY --from=java-builder /app/temporal-worker/target/*.jar app.jar
-COPY temporal-worker/python ./python
+COPY python ./python
 
 RUN python3 -m venv python/venv
 
