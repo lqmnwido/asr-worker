@@ -5,8 +5,8 @@ WORKDIR /app
 #COPY asr-api/pom.xml ./asr-api/pom.xml
 COPY pom.xml ./temporal-worker/pom.xml
 COPY src ./temporal-worker/src
-RUN mvn dependency:go-offline -q -pl temporal-worker -am
-RUN mvn clean package -DskipTests -q -pl temporal-worker -am
+RUN mvn dependency:go-offline -q
+RUN mvn clean package -DskipTests -q
 
 # ─── Stage 2: Final Image ──────────────────────────────────────
 FROM eclipse-temurin:21-jre-jammy
