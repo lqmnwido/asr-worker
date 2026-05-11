@@ -1,0 +1,212 @@
+import os
+import sys
+import warnings
+
+# Silence all warnings (FutureWarning, UserWarning, etc.)
+warnings.filterwarnings("ignore")
+os.environ["PYTHONWARNINGS"] = "ignore"
+os.environ["KMP_WARNINGS"] = "0"
+os.environ["TRITON_DEBUG"] = "0"
+
+from dotenv import load_dotenv
+
+# Load environment variables before ANY other imports
+script_dir = os.path.dirname(os.path.abspath(__file__))
+# ... (rest of path logic)
+env_paths = [
+    os.path.join(os.getcwd(), '.env'),
+    os.path.join(script_dir, '.env'),
+    os.path.join(script_dir, '..', '.env'),
+    os.path.join(script_dir, '..', '..', '.env')
+]
+
+for p in env_paths:
+    if os.path.exists(p):
+        load_dotenv(dotenv_path=p)
+        sys.stderr.write(f"--- Loaded .env from: {p} ---\n")
+        break
+
+if 'GITHUB_TOKEN' in os.environ:
+    sys.stderr.write(f"--- GITHUB_TOKEN found in environment (starts with: {os.environ['GITHUB_TOKEN'][:4]}...) ---\n")
+else:
+    sys.stderr.write("--- GITHUB_TOKEN NOT FOUND in environment ---\n")
+
+if 'HF_TOKEN' in os.environ:
+    token = os.environ['HF_TOKEN']
+    os.environ['HUGGING_FACE_HUB_TOKEN'] = token
+    try:
+        from huggingface_hub import login
+        login(token=token)
+    except ImportError:
+        pass
+    sys.stderr.write(f"--- HF_TOKEN Authenticated: {token[:8]}... ---\n")
+else:
+    sys.stderr.write("--- HF_TOKEN NOT FOUND ---\n")
+
+import json
+import torch
+import torch.hub
+
+# --- BYPASS GITHUB API RATE LIMITS ---
+# torch.hub._validate_not_a_forked_repo makes an API call to GitHub that often gets rate-limited.
+# We skip this check to avoid 403 Forbidden errors.
+try:
+    torch.hub._validate_not_a_forked_repo = lambda *args, **kwargs: True
+    sys.stderr.write("--- GitHub API validation bypass applied ---\n")
+except Exception:
+    pass
+# -------------------------------------
+
+import logging
+import numpy as np
+import soundfile as sf
+import io
+from minio import Minio
+from faster_whisper import WhisperModel
+from speechbrain.inference.speaker import EncoderClassifier
+from sklearn.cluster import AgglomerativeClustering
+
+# Configure minimal logging to stderr so it doesn't interfere with stdout pipes
+logging.basicConfig(level=logging.ERROR)
+logging.getLogger("speechbrain").setLevel(logging.ERROR)
+logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
+
+# -----------------------------
+# MODEL INITIALIZATION (Once)
+# -----------------------------
+is_cuda = torch.cuda.is_available()
+whisper_device = "cuda" if is_cuda else "cpu"
+speechbrain_device = "cuda:0" if is_cuda else "cpu"
+compute_type = "int8_float16" if is_cuda else "int8"
+
+# 1. Faster-Whisper (Turbo is better for CPU, Large-v3 for GPU)
+model_name = os.environ.get("WHISPER_MODEL", "medium" if not is_cuda else "turbo")
+sys.stderr.write(f"--- Initializing Whisper Model: {model_name} on {whisper_device} ---\n")
+whisper_model = WhisperModel(model_name, device=whisper_device, compute_type=compute_type)
+
+# 2. SpeechBrain Diarization
+encoder = EncoderClassifier.from_hparams(
+    source="speechbrain/spkrec-ecapa-voxceleb",
+    run_opts={"device": speechbrain_device}
+)
+
+# 3. Silero VAD
+sys.stderr.write("--- Loading Silero VAD ---\n")
+try:
+    vad_model, utils = torch.hub.load(repo_or_dir='snakers4/silero-vad',
+                                      model='silero_vad',
+                                      force_reload=False,
+                                      onnx=False,
+                                      trust_repo=True)
+except Exception as e:
+    sys.stderr.write(f"--- CRITICAL: Failed to load Silero VAD: {str(e)} ---\n")
+    raise e
+
+(get_speech_timestamps, _, _, _, _) = utils
+vad_model.to(speechbrain_device)
+
+def process_task(task):
+    action = task.get("action")
+    
+    if action == "transcribe":
+        audio_path = task["audio_path"]
+        offset = task.get("start_offset", 0.0)
+        
+        # Ensure we catch potential initialization errors early
+        try:
+            segments, info = whisper_model.transcribe(
+                audio_path, 
+                beam_size=5, 
+                language="ms",
+                temperature=0.0,
+                vad_filter=True,
+                vad_parameters=dict(min_silence_duration_ms=1000),
+                condition_on_previous_text=False,
+                initial_prompt="This is a Malaysian conversation, it might contain Manglish like 'boleh', 'tak', 'okay', 'can', 'lah'."
+            )
+        except Exception as e:
+            return {"status": "error", "message": f"Whisper initialization error: {str(e)}"}
+
+        results = []
+        if segments is not None:
+            try:
+                for s in segments:
+                    text = s.text.strip()
+                    # Filter out known hallucinations (common in Malay Whisper models during silence)
+                    clean_text = text.lower().replace("!", "").replace(".", "").strip()
+                    if clean_text == "terima kasih kerana menonton":
+                        continue
+                    
+                    results.append({"start": s.start + offset, "end": s.end + offset, "text": text})
+            except Exception as e:
+                return {"status": "error", "message": f"Iteration error: {str(e)}"}
+        else:
+            sys.stderr.write("Warning: whisper_model.transcribe returned None\n")
+            
+        return {"status": "success", "segments": results}
+
+    elif action == "diarize":
+        audio_path = task["audio_path"]
+        segments = json.loads(task["segments_json"])
+        offset = task.get("start_offset", 0.0)
+        
+        audio, fs = sf.read(audio_path)
+        if len(audio.shape) > 1: audio = np.mean(audio, axis=1)
+
+        results = []
+        for seg in segments:
+            s_idx = max(0, int((seg['start'] - offset) * 16000))
+            e_idx = min(len(audio), int((seg['end'] - offset) * 16000))
+            chunk = audio[s_idx:e_idx]
+            if len(chunk) < 160: continue
+
+            t_chunk = torch.from_numpy(chunk).float().to(speechbrain_device)
+            speech_ts = get_speech_timestamps(t_chunk, vad_model, sampling_rate=16000)
+            
+            if not speech_ts:
+                seg["speaker"] = "SILENCE"
+            else:
+                # Concatenate only speech parts for cleaner embedding
+                speech_parts = []
+                for ts in speech_ts:
+                    speech_parts.append(t_chunk[ts['start']:ts['end']])
+                
+                if not speech_parts:
+                    seg["speaker"] = "SILENCE"
+                else:
+                    speech_audio = torch.cat(speech_parts)
+                    # Minimum 200ms of speech for a valid embedding
+                    if len(speech_audio) < 3200:
+                        seg["speaker"] = "SILENCE"
+                    else:
+                        with torch.no_grad():
+                            # SpeechBrain works best on ~2-4s, but can handle more.
+                            # For very long segments, we'll just use the whole speech part.
+                            emb = encoder.encode_batch(speech_audio.unsqueeze(0)).squeeze().cpu().numpy()
+                        seg["embedding"] = (emb / (np.linalg.norm(emb) + 1e-6)).tolist()
+                        seg["speaker"] = "Unknown"
+            results.append(seg)
+
+        # Upload to MinIO
+        client = Minio(task["minio_url"].replace("http://",""), task["minio_access_key"], task["minio_secret_key"], secure=False)
+        data = json.dumps(results).encode("utf-8")
+        result_key = f"embeddings/{task['job_id']}/chunk-{task['chunk_index']:03d}.json"
+        client.put_object(task["minio_bucket"], result_key, io.BytesIO(data), len(data))
+        return {"status": "success", "key": result_key}
+
+    return {"status": "error", "message": "Unknown action"}
+
+# -----------------------------
+# MAIN LOOP (Wait for commands)
+# -----------------------------
+if __name__ == "__main__":
+    # Signal to Java that models are ready
+    print(json.dumps({"status": "ready"}), flush=True)
+
+    for line in sys.stdin:
+        try:
+            task = json.loads(line)
+            response = process_task(task)
+            print(json.dumps(response), flush=True)
+        except Exception as e:
+            print(json.dumps({"status": "error", "message": str(e)}), flush=True)

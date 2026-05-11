@@ -1,0 +1,54 @@
+server:
+  port: ${SERVER_PORT:8082}
+
+spring:
+  application:
+    name: temporal-worker
+  temporal:
+    namespace: ${TEMPORAL_NAMESPACE:default}
+    connection:
+      target: ${TEMPORAL_TARGET:temporal-dreams.lokal.my:37233}
+    workers:
+      - name: workflowWorker
+        task-queue: ${TEMPORAL_WORKFLOW_TASK_QUEUE:ASR_WORKFLOW_QUEUE}
+        workflow-classes:
+          - com.example.asr.worker.workflow.AsrWorkflowImpl
+          - com.example.asr.worker.workflow.AnalysisWorkflowImpl
+      - name: mediaWorker
+        task-queue: ${TEMPORAL_MEDIA_TASK_QUEUE:MEDIA_TASK_QUEUE}
+        activity-beans:
+          - mediaActivitiesImpl
+      - name: asrWorker
+        task-queue: ${TEMPORAL_ASR_TASK_QUEUE:ASR_TASK_QUEUE}
+        activity-beans:
+          - asrActivitiesImpl
+          - diarizationActivitiesImpl
+          - analysisActivitiesImpl
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+app:
+  minio:
+    url: ${MINIO_URL:http://minio-api.minio-dreams.svc.cluster.local:9000}
+    access-key: ${MINIO_ACCESS_KEY:miniodreamsadmin}
+    secret-key: ${MINIO_SECRET_KEY:D-Reams@V1}
+    bucket: ${MINIO_BUCKET:asr-poc}
+  ollama:
+    host: ${OLLAMA_HOST:http://ollama.transcribe-dreams.svc.cluster.local:11434}
+    model: ${OLLAMA_MODEL:llama3.2:3b}
+  tools:
+    ffmpeg-path: ${FFMPEG_PATH:/usr/bin/ffmpeg}
+    ffprobe-path: ${FFPROBE_PATH:/usr/bin/ffprobe}
+    python-executable: ${PYTHON_EXECUTABLE:python/venv/bin/python}
+    diarize-script-path: ${DIARIZE_SCRIPT_PATH:python/diarize_and_match.py}
+    summarize-script-path: ${SUMMARIZE_SCRIPT_PATH:python/summarize_malay.py}
+    translate-summary-script-path: ${TRANSLATE_SUMMARY_SCRIPT_PATH:python/translate_summary.py}
+    thematic-script-path: ${THEMATIC_SCRIPT_PATH:python/thematic.py}
+    translate-thematic-script-path: ${TRANSLATE_THEMATIC_SCRIPT_PATH:python/translate_thematic.py}
+    refine-script-path: ${REFINE_SCRIPT_PATH:python/refine_speakers.py}
+    working-dir: ${ASR_WORK_DIR:/tmp/temporal-asr-poc}
+    chunk-seconds: ${ASR_CHUNK_SECONDS:30}

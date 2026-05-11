@@ -1,0 +1,119 @@
+package com.example.asr.worker.config;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+
+import java.io.*;
+import java.nio.file.Path;
+import java.util.Map;
+
+@Component
+public class PythonSidecarManager {
+    private static final Logger logger = LoggerFactory.getLogger(PythonSidecarManager.class);
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    private Process pythonProcess;
+    private BufferedWriter writer;
+    private BufferedReader reader;
+
+    @Value("${app.tools.python-executable:python}")
+    private String pythonExecutable;
+
+    @Value("${app.tools.persistent-worker-path:python/persistent_worker.py}")
+    private String scriptPath;
+
+    @PostConstruct
+    public void init() {
+        try {
+            String fullPath = Path.of(scriptPath).toAbsolutePath().toString();
+            String absPython = Path.of(pythonExecutable).toAbsolutePath().toString();
+            logger.info("Starting Persistent Python Worker: {} using {}", fullPath, absPython);
+
+            ProcessBuilder pb = new ProcessBuilder(absPython, "-u", fullPath);
+            Map<String, String> env = pb.environment();
+            env.putAll(System.getenv());
+
+            // Ensure NVIDIA libraries are found for CUDA 13 compatibility
+            String venvBase = Path.of("python/venv/lib/python3.12/site-packages").toAbsolutePath().toString();
+            String nvidiaCu13 = venvBase + "/nvidia/cu13/lib";
+            String nvidiaCudnn = venvBase + "/nvidia/cudnn/lib";
+            String currentLdPath = env.getOrDefault("LD_LIBRARY_PATH", "");
+            env.put("LD_LIBRARY_PATH", nvidiaCu13 + ":" + nvidiaCudnn + (currentLdPath.isEmpty() ? "" : ":" + currentLdPath));
+
+            pb.redirectError(ProcessBuilder.Redirect.INHERIT); 
+
+            this.pythonProcess = pb.start();
+            this.writer = new BufferedWriter(new OutputStreamWriter(pythonProcess.getOutputStream()));
+            this.reader = new BufferedReader(new InputStreamReader(pythonProcess.getInputStream()));
+
+            // Wait for "ready" signal, skipping any startup chatter/warnings
+            String readySignal;
+            while ((readySignal = reader.readLine()) != null) {
+                logger.info("Python Worker Output: {}", readySignal);
+                try {
+                    JsonNode node = objectMapper.readTree(readySignal);
+                    if (node.has("status") && "ready".equals(node.get("status").asText())) {
+                        logger.info("Python Worker is READY");
+                        break;
+                    }
+                } catch (Exception e) {
+                    // Not JSON or not the ready signal, ignore and continue
+                }
+            }
+
+            if (readySignal == null) {
+                throw new RuntimeException("Python worker failed to start or never sent ready signal");
+            }
+        } catch (Exception e) {
+            logger.error("Critical: Failed to initialize Python Sidecar! {}", e.getMessage());
+        }
+    }
+
+    public synchronized JsonNode sendTask(Map<String, Object> task) {
+        if (pythonProcess == null || !pythonProcess.isAlive()) {
+            throw new RuntimeException("Python worker is not running!");
+        }
+        try {
+            String json = objectMapper.writeValueAsString(task);
+            writer.write(json);
+            writer.newLine();
+            writer.flush();
+
+            // Read lines until we get a valid JSON response (success or error)
+            String response;
+            while ((response = reader.readLine()) != null) {
+                try {
+                    JsonNode node = objectMapper.readTree(response);
+                    if (node.has("status")) {
+                        String status = node.get("status").asText();
+                        // Ignore "ready" status if it appears during task execution
+                        if ("ready".equals(status)) {
+                            logger.info("Ignoring late 'ready' signal during task execution");
+                            continue;
+                        }
+                        return node;
+                    }
+                } catch (Exception e) {
+                    logger.warn("Skipping non-JSON output from Python: {}", response);
+                }
+            }
+            throw new RuntimeException("Python worker closed the pipe unexpectedly!");
+        } catch (Exception e) {
+            logger.error("Pipe communication failed: {}", e.getMessage());
+            throw new RuntimeException("Communication with Python worker failed", e);
+        }
+    }
+
+    @PreDestroy
+    public void cleanup() {
+        if (pythonProcess != null) {
+            pythonProcess.destroy();
+        }
+    }
+}
