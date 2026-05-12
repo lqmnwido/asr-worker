@@ -1,16 +1,16 @@
 # ─── Stage 1: Build Java ───────────────────────────────────────
 FROM maven:3.9.6-eclipse-temurin-21 AS java-builder
 WORKDIR /app
-COPY pom.xml ./pom.xml
-#COPY asr-api/pom.xml ./asr-api/pom.xml
-COPY pom.xml ./temporal-worker/pom.xml
-COPY src ./temporal-worker/src
-RUN mvn dependency:go-offline -q
-RUN mvn clean package -DskipTests -q
+
+COPY pom.xml .
+COPY temporal-worker ./temporal-worker/
+
+RUN mvn clean package -DskipTests -q -pl temporal-worker -am
 
 # ─── Stage 2: Final Image ──────────────────────────────────────
 FROM eclipse-temurin:21-jre-jammy
 
+# Pasang Python dan FFmpeg
 RUN apt-get update && apt-get install -y \
     python3 \
     python3-pip \
@@ -21,14 +21,14 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-COPY --from=java-builder /app/target/*.jar app.jar
+COPY --from=java-builder /app/temporal-worker/target/*.jar app.jar
+
 COPY python ./python
-
 RUN python3 -m venv python/venv
-
 RUN python/venv/bin/pip install --no-cache-dir -r python/requirements.txt
 
 RUN mkdir -p /tmp/temporal-asr-poc
 
 EXPOSE 8082
+
 ENTRYPOINT ["java", "-jar", "app.jar"]
