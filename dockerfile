@@ -3,14 +3,12 @@ FROM maven:3.9.6-eclipse-temurin-21 AS java-builder
 WORKDIR /app
 
 COPY pom.xml .
-COPY temporal-worker ./temporal-worker/
-
-RUN mvn clean package -DskipTests -q -pl temporal-worker -am
+COPY src ./src
+RUN mvn clean package -DskipTests -q
 
 # ─── Stage 2: Final Image ──────────────────────────────────────
 FROM eclipse-temurin:21-jre-jammy
 
-# Pasang Python dan FFmpeg
 RUN apt-get update && apt-get install -y \
     python3 \
     python3-pip \
@@ -21,9 +19,11 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-COPY --from=java-builder /app/temporal-worker/target/*.jar app.jar
+COPY --from=java-builder /app/target/*.jar app.jar
 
 COPY python ./python
+COPY diagnose_transcription.py .
+
 RUN python3 -m venv python/venv
 RUN python/venv/bin/pip install --no-cache-dir -r python/requirements.txt
 
