@@ -21,7 +21,7 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-COPY --from=java-builder /app/temporal-worker/target/*.jar app.jar
+COPY --from=java-builder /app/target/*.jar app.jar
 COPY python ./python
 
 RUN python3 -m venv python/venv
