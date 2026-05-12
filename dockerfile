@@ -1,7 +1,7 @@
 # ─── Stage 1: Build Java ───────────────────────────────────────
 FROM maven:3.9.6-eclipse-temurin-21 AS java-builder
 WORKDIR /app
-#COPY pom.xml ./pom.xml
+COPY pom.xml ./pom.xml
 #COPY asr-api/pom.xml ./asr-api/pom.xml
 COPY pom.xml ./temporal-worker/pom.xml
 COPY src ./temporal-worker/src
