@@ -127,8 +127,12 @@ public class AsrWorkflowImpl implements AsrWorkflow {
             // Finalize refinement: Update SRT/VTT/SpeakerMap and delete chunks
             asrActivities.finalizeRefinement(request.jobId(), transcriptObjectKey, request.targetBucket());
 
-            currentStep = "SUMMARIZING";
+            currentStep = "TOPIC_ANALYSIS";
             progressPercent = 85;
+            analysisActivities.extractTopics(request.jobId(), transcriptObjectKey, request.targetBucket());
+
+            currentStep = "SUMMARIZING";
+            progressPercent = 90;
             analysisActivities.summarizeMalay(request.jobId(), transcriptObjectKey, request.targetBucket());
             analysisActivities.translateSummariesToEnglish(request.jobId(), request.targetBucket());
 

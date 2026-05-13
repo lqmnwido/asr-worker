@@ -49,9 +49,14 @@ public class AnalysisWorkflowImpl implements AnalysisWorkflow {
             String refinedKey = analysisActivities.refineSpeakers(jobId, transcriptKey, bucket);
             this.transcriptKey = refinedKey;
 
-            // 2. Summarize
+            // 2. Topic extraction
+            currentStep = "TOPIC_ANALYSIS";
+            progressPercent = 35;
+            analysisActivities.extractTopics(jobId, refinedKey, bucket);
+
+            // 3. Summarize
             currentStep = "SUMMARIZING";
-            progressPercent = 40;
+            progressPercent = 55;
             analysisActivities.summarizeMalay(jobId, refinedKey, bucket);
             progressPercent = 60;
             analysisActivities.translateSummariesToEnglish(jobId, bucket);

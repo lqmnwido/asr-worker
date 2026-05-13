@@ -1,17 +1,3 @@
-# PyTorch dependencies (CPU or CUDA)
-# Note: To install with CUDA support on GPU systems, use:
-# pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu121
-# For CPU-only environments, use a standard install:
-# pip install torch torchvision torchaudio
-#
-# Detailed Breakdown:
-# - torch: Core tensor library for deep learning math and model execution.
-# - torchvision: Utilities for image/data transformations; often required for PyTorch pipelines.
-# - torchaudio: Essential for signal processing, loading audio, and handling spectrograms.
-torch
-torchvision
-torchaudio
-
 # Data and Utility
 # - numpy<2.0: Fundamental scientific computing; arrays used as data exchange format.
 # - soundfile: High-level reading/writing of audio files into numerical format.
