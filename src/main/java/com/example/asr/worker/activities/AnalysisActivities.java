@@ -19,5 +19,8 @@ public interface AnalysisActivities {
     String translateThemesToEnglish(String jobId, String bucket);
 
     @ActivityMethod
+    String extractTopics(String jobId, String transcriptKey, String bucket);
+
+    @ActivityMethod
     String refineSpeakers(String jobId, String transcriptKey, String bucket);
 }

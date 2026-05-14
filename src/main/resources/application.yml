@@ -49,6 +49,7 @@ app:
     translate-summary-script-path: ${TRANSLATE_SUMMARY_SCRIPT_PATH:python/translate_summary.py}
     thematic-script-path: ${THEMATIC_SCRIPT_PATH:python/thematic.py}
     translate-thematic-script-path: ${TRANSLATE_THEMATIC_SCRIPT_PATH:python/translate_thematic.py}
+    topic-script-path: ${TOPIC_SCRIPT_PATH:python/topic.py}
     refine-script-path: ${REFINE_SCRIPT_PATH:python/refine_speakers.py}
     working-dir: ${ASR_WORK_DIR:/tmp/temporal-asr-poc}
     chunk-seconds: ${ASR_CHUNK_SECONDS:30}

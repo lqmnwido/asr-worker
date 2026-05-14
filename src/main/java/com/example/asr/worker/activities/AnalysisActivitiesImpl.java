@@ -32,6 +32,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
     private final String translateSummaryScriptPath;
     private final String thematicScriptPath;
     private final String translateThematicScriptPath;
+    private final String topicScriptPath;
     private final String refineScriptPath;
     private final Path workingDir;
 
@@ -47,6 +48,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
                                   @Value("${app.tools.translate-summary-script-path}") String translateSummaryScriptPath,
                                   @Value("${app.tools.thematic-script-path}") String thematicScriptPath,
                                   @Value("${app.tools.translate-thematic-script-path}") String translateThematicScriptPath,
+                                  @Value("${app.tools.topic-script-path}") String topicScriptPath,
                                   @Value("${app.tools.refine-script-path}") String refineScriptPath,
                                   @Value("${app.tools.working-dir}") String workingDir) {
         this.minioClient = minioClient;
@@ -61,6 +63,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
         this.translateSummaryScriptPath = Path.of(translateSummaryScriptPath).toAbsolutePath().toString();
         this.thematicScriptPath = Path.of(thematicScriptPath).toAbsolutePath().toString();
         this.translateThematicScriptPath = Path.of(translateThematicScriptPath).toAbsolutePath().toString();
+        this.topicScriptPath = Path.of(topicScriptPath).toAbsolutePath().toString();
         this.refineScriptPath = Path.of(refineScriptPath).toAbsolutePath().toString();
         this.workingDir = Path.of(workingDir);
     }
@@ -97,6 +100,14 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
     public String refineSpeakers(String jobId, String transcriptKey, String bucket) {
         List<String> command = createBaseCommand(refineScriptPath, jobId, transcriptKey, bucket);
         try { return runCommand(command, workingDir); } catch (Exception e) { return transcriptKey; }
+    }
+
+    @Override
+    public String extractTopics(String jobId, String transcriptKey, String bucket) {
+        List<String> command = createBaseCommand(topicScriptPath, jobId, transcriptKey, bucket);
+        command.add("--ollama-host"); command.add(ollamaHost);
+        command.add("--ollama-model"); command.add(ollamaModel);
+        try { return runCommand(command, workingDir); } catch (Exception e) { throw new RuntimeException(e); }
     }
 
     private List<String> createBaseCommand(String script, String jobId, String transcriptKey, String bucket) {

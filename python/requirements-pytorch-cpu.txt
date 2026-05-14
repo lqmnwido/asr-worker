@@ -1,0 +1,11 @@
+# PyTorch dependencies (CPU)
+# For CPU-only environments, use a standard install:
+#
+# Detailed Breakdown:
+# - torch: Core tensor library for deep learning math and model execution.
+# - torchvision: Utilities for image/data transformations; often required for PyTorch pipelines.
+# - torchaudio: Essential for signal processing, loading audio, and handling spectrograms.
+torch
+torchvision
+torchaudio
+--index-url https://download.pytorch.org/whl/cpu
