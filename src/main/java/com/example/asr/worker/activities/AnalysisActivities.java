@@ -22,5 +22,8 @@ public interface AnalysisActivities {
     String extractTopics(String jobId, String transcriptKey, String bucket);
 
     @ActivityMethod
+    String translateTopicsToEnglish(String jobId, String bucket);
+
+    @ActivityMethod
     String refineSpeakers(String jobId, String transcriptKey, String bucket);
 }

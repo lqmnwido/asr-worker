@@ -54,7 +54,7 @@ def main():
                 "stream": False,
                 "format": "json",
                 "options": {"temperature": 0.4, "num_ctx": 8192, "num_predict": 1024}
-            }, timeout=600)
+            }, timeout=1800)
             res.raise_for_status()
             summary_ms = json.loads(res.json().get("response", "{}")).get("summary", "Gagal menjana ringkasan.")
         except Exception as e:
