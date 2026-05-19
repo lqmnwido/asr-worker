@@ -65,7 +65,7 @@ def main():
         }
 
         try:
-            res = requests.post(ollama_url, json=payload, timeout=120)
+            res = requests.post(ollama_url, json=payload, timeout=1800)
             res.raise_for_status()
             translated = json.loads(res.json().get("response", "{}"))
             theme_obj["themeEnglish"] = translated.get("theme", "N/A")

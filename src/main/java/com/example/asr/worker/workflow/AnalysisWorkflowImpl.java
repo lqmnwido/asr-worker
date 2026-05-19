@@ -14,7 +14,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
-@WorkflowImpl(workers = {"workflowWorker"})
+@WorkflowImpl(workers = { "workflowWorker" })
 public class AnalysisWorkflowImpl implements AnalysisWorkflow {
 
     private final Logger logger = Workflow.getLogger(AnalysisWorkflowImpl.class);
@@ -32,7 +32,7 @@ public class AnalysisWorkflowImpl implements AnalysisWorkflow {
                 AnalysisActivities.class,
                 ActivityOptions.newBuilder()
                         .setTaskQueue(asrTaskQueue)
-                        .setStartToCloseTimeout(Duration.ofMinutes(15))
+                        .setStartToCloseTimeout(Duration.ofMinutes(30))
                         .setRetryOptions(RetryOptions.newBuilder()
                                 .setMaximumAttempts(3)
                                 .setInitialInterval(Duration.ofSeconds(5))
@@ -41,7 +41,8 @@ public class AnalysisWorkflowImpl implements AnalysisWorkflow {
 
         try {
             status = "PROCESSING";
-            logger.info("Regenerating analysis for job {} with transcript {} in bucket {}", jobId, transcriptKey, bucket);
+            logger.info("Regenerating analysis for job {} with transcript {} in bucket {}", jobId, transcriptKey,
+                    bucket);
 
             // 1. Refine speakers
             currentStep = "REFINING_SPEAKERS";
@@ -53,6 +54,7 @@ public class AnalysisWorkflowImpl implements AnalysisWorkflow {
             currentStep = "TOPIC_ANALYSIS";
             progressPercent = 35;
             analysisActivities.extractTopics(jobId, refinedKey, bucket);
+            analysisActivities.translateTopicsToEnglish(jobId, bucket);
 
             // 3. Summarize
             currentStep = "SUMMARIZING";
@@ -67,7 +69,7 @@ public class AnalysisWorkflowImpl implements AnalysisWorkflow {
             analysisActivities.analyzeThemesMalay(jobId, refinedKey, bucket);
             progressPercent = 95;
             analysisActivities.translateThemesToEnglish(jobId, bucket);
-            
+
             status = "COMPLETED";
             currentStep = "DONE";
             progressPercent = 100;

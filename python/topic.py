@@ -53,26 +53,26 @@ def main():
 Task: Analyze the conversation transcription and identify distinct topics discussed.
 
 For each main topic detected, provide:
-1. "title": A concise name for the topic in Malay
+1. "titleMalay": A concise name for the topic in Malay
 2. "start": The start timestamp (in seconds) of the first segment where this topic begins
-3. "summary": A brief summary (1-2 sentences) in Malay explaining what was discussed in this topic
+3. "summaryMalay": A brief summary (1-2 sentences) in Malay explaining what was discussed in this topic
 4. "subtopics" (optional): An array of subtopics discussed within this main topic. Each subtopic has:
-   - "title": Name of the subtopic in Malay
+   - "titleMalay": Name of the subtopic in Malay
    - "start": The start timestamp (in seconds) where this subtopic begins
-   - "summary": A brief summary (1 sentence) in Malay explaining what was discussed
+   - "summaryMalay": A brief summary (1 sentence) in Malay explaining what was discussed
 
 Output MUST be in this exact JSON structure:
 {{
   "topics": [
     {{
-      "title": "...",
+      "titleMalay": "...",
       "start": <timestamp_in_seconds>,
-      "summary": "...",
+      "summaryMalay": "...",
       "subtopics": [
         {{
-          "title": "...",
+          "titleMalay": "...",
           "start": <timestamp_in_seconds>,
-          "summary": "..."
+          "summaryMalay": "..."
         }}
       ]
     }}
@@ -93,7 +93,7 @@ Transcription with Timestamps:
                 "stream": False,
                 "format": "json",
                 "options": {"temperature": 0.3, "num_ctx": 8192, "num_predict": 4096}
-            }, timeout=600)
+            }, timeout=1800)
             res.raise_for_status()
             raw = json.loads(res.json().get("response", "{}"))
             raw_topics = raw.get("topics", [])
@@ -102,19 +102,20 @@ Transcription with Timestamps:
             topics = []
             for t in raw_topics:
                 entry = {
-                    "title": t.get("title", "Unknown"),
+                    "titleMalay": t.get("titleMalay", t.get("title", "Unknown")),
                     "start": t.get("start", 0),
-                    "summary": t.get("summary", "")
+                    "summaryMalay": t.get("summaryMalay", t.get("summary", ""))
                 }
                 raw_subtopics = t.get("subtopics")
                 if raw_subtopics and isinstance(raw_subtopics, list) and len(raw_subtopics) > 0:
                     cleaned_subtopics = []
                     for st in raw_subtopics:
-                        if st.get("title"):
+                        st_title = st.get("titleMalay", st.get("title"))
+                        if st_title:
                             cleaned_subtopics.append({
-                                "title": st.get("title"),
+                                "titleMalay": st_title,
                                 "start": st.get("start", entry["start"]),
-                                "summary": st.get("summary", "")
+                                "summaryMalay": st.get("summaryMalay", st.get("summary", ""))
                             })
                     if cleaned_subtopics:
                         entry["subtopics"] = cleaned_subtopics

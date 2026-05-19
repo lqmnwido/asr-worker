@@ -2,6 +2,7 @@ package com.example.asr.worker.workflow;
 
 import com.example.asr.worker.activities.AsrActivities;
 import com.example.asr.worker.activities.DiarizationActivities;
+import com.example.asr.worker.activities.LockActivities;
 import com.example.asr.worker.activities.MediaActivities;
 import com.example.asr.worker.activities.AnalysisActivities;
 import com.example.asr.worker.model.ArtifactPaths;
@@ -18,155 +19,246 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
-@WorkflowImpl(workers = {"workflowWorker"})
+@WorkflowImpl(workers = { "workflowWorker" })
 public class AsrWorkflowImpl implements AsrWorkflow {
 
-    private final Logger logger = Workflow.getLogger(AsrWorkflowImpl.class);
+        private final Logger logger = Workflow.getLogger(AsrWorkflowImpl.class);
 
-    private String status = "CREATED";
-    private String currentStep = "INITIALIZED";
-    private Integer progressPercent = 0;
-    private Integer totalChunks = 0;
-    private Integer completedChunks = 0;
-    private String transcriptObjectKey;
-    private String errorMessage;
+        private String status = "CREATED";
+        private String currentStep = "INITIALIZED";
+        private Integer progressPercent = 0;
+        private Integer totalChunks = 0;
+        private Integer completedChunks = 0;
+        private String transcriptObjectKey;
+        private String errorMessage;
 
-    @Override
-    public void start(StartAsrRequest request) {
-        MediaActivities mediaActivities = Workflow.newActivityStub(
-                MediaActivities.class,
-                ActivityOptions.newBuilder()
-                        .setTaskQueue(request.mediaTaskQueue())
-                        .setStartToCloseTimeout(Duration.ofMinutes(10))
-                        .setRetryOptions(RetryOptions.newBuilder()
-                                .setMaximumAttempts(3)
-                                .setInitialInterval(Duration.ofSeconds(2))
-                                .build())
-                        .build());
+        /**
+         * Set to true when a {@code wakeUp} signal is received from another workflow.
+         */
+        private boolean wakeUpReceived = false;
 
-        AsrActivities asrActivities = Workflow.newActivityStub(
-                AsrActivities.class,
-                ActivityOptions.newBuilder()
-                        .setTaskQueue(request.asrTaskQueue())
-                        .setStartToCloseTimeout(Duration.ofMinutes(30))
-                        .setRetryOptions(RetryOptions.newBuilder()
-                                .setMaximumAttempts(3)
-                                .setInitialInterval(Duration.ofSeconds(2))
-                                .build())
-                        .build());
-
-        DiarizationActivities diarizationActivities = Workflow.newActivityStub(
-                DiarizationActivities.class,
-                ActivityOptions.newBuilder()
-                        .setTaskQueue(request.asrTaskQueue())
-                        .setStartToCloseTimeout(Duration.ofMinutes(15))
-                        .setRetryOptions(RetryOptions.newBuilder()
-                                .setMaximumAttempts(3)
-                                .setInitialInterval(Duration.ofSeconds(2))
-                                .build())
-                        .build());
-
-        AnalysisActivities analysisActivities = Workflow.newActivityStub(
-                AnalysisActivities.class,
-                ActivityOptions.newBuilder()
-                        .setTaskQueue(request.asrTaskQueue())
-                        .setStartToCloseTimeout(Duration.ofMinutes(10))
-                        .setRetryOptions(RetryOptions.newBuilder()
-                                .setMaximumAttempts(3)
-                                .setInitialInterval(Duration.ofSeconds(2))
-                                .build())
-                        .build());
-
-        try {
-            status = "PROCESSING";
-            
-            currentStep = "NORMALIZING";
-            progressPercent = 5;
-            logger.info("Starting workflow for job {}", request.jobId());
-
-            String normalizedKey = mediaActivities.validateAndNormalize(request.inputObjectKey(), request.jobId(), request.targetBucket());
-
-            currentStep = "CHUNKING";
-            progressPercent = 10;
-            List<ChunkInfo> chunks = mediaActivities.chunkAudio(normalizedKey, request.jobId(), request.targetBucket());
-            totalChunks = chunks.size();
-            completedChunks = 0;
-
-            currentStep = "TRANSCRIBING";
-            List<String> chunkTranscripts = new ArrayList<>();
-            for (int i = 0; i < chunks.size(); i++) {
-                ChunkInfo chunk = chunks.get(i);
-                
-                // Transcribing Phase
-                currentStep = "TRANSCRIBING";
-                String segmentsJson = asrActivities.transcribeChunk(chunk, request.jobId(), request.targetBucket());
-                // Update progress: Transcribe contributes 30% total
-                int transcribedProgress = Math.min(30, ((i + 1) * 30) / Math.max(totalChunks, 1));
-                int diarizedProgress = Math.min(30, (i * 30) / Math.max(totalChunks, 1));
-                progressPercent = 10 + transcribedProgress + diarizedProgress;
-                
-                // Diarizing Phase
-                currentStep = "DIARIZING";
-                chunkTranscripts.add(diarizationActivities.diarizeChunk(chunk, segmentsJson, request.jobId(), request.targetBucket()));
-                // Update progress: Diarize contributes 30% total
-                diarizedProgress = Math.min(30, ((i + 1) * 30) / Math.max(totalChunks, 1));
-                progressPercent = 10 + transcribedProgress + diarizedProgress;
-                
-                completedChunks = i + 1;
-            }
-
-            currentStep = "MERGING";
-            progressPercent = 75;
-            ArtifactPaths artifactPaths = asrActivities.mergeOutputs(chunkTranscripts, request.jobId(), request.targetBucket());
-            transcriptObjectKey = artifactPaths.transcriptJsonKey();
-
-            currentStep = "REFINING_SPEAKERS";
-            progressPercent = 80;
-            transcriptObjectKey = analysisActivities.refineSpeakers(request.jobId(), transcriptObjectKey, request.targetBucket());
-            
-            // Finalize refinement: Update SRT/VTT/SpeakerMap and delete chunks
-            asrActivities.finalizeRefinement(request.jobId(), transcriptObjectKey, request.targetBucket());
-
-            currentStep = "TOPIC_ANALYSIS";
-            progressPercent = 85;
-            analysisActivities.extractTopics(request.jobId(), transcriptObjectKey, request.targetBucket());
-
-            currentStep = "SUMMARIZING";
-            progressPercent = 90;
-            analysisActivities.summarizeMalay(request.jobId(), transcriptObjectKey, request.targetBucket());
-            analysisActivities.translateSummariesToEnglish(request.jobId(), request.targetBucket());
-
-            currentStep = "THEMATIC_ANALYSIS";
-            progressPercent = 95;
-            analysisActivities.analyzeThemesMalay(request.jobId(), transcriptObjectKey, request.targetBucket());
-            analysisActivities.translateThemesToEnglish(request.jobId(), request.targetBucket());
-
-            status = "COMPLETED";
-            currentStep = "DONE";
-            progressPercent = 100;
-        } catch (Exception e) {
-            if (e.getMessage() != null && e.getMessage().contains("Activity canceled")) {
-                status = "CANCELLED";
-                currentStep = "CANCELLED";
-                errorMessage = "Workflow was cancelled";
-            } else {
-                status = "FAILED";
-                currentStep = "FAILED";
-                errorMessage = e.getMessage();
-            }
-            throw e;
+        @Override
+        public void wakeUp() {
+                logger.info("Received wakeUp signal");
+                wakeUpReceived = true;
         }
-    }
 
-    @Override
-    public WorkflowJobStatus getStatus() {
-        return new WorkflowJobStatus(
-                status,
-                currentStep,
-                progressPercent,
-                totalChunks,
-                completedChunks,
-                transcriptObjectKey,
-                errorMessage);
-    }
+        @Override
+        public void start(StartAsrRequest request) {
+                MediaActivities mediaActivities = Workflow.newActivityStub(
+                                MediaActivities.class,
+                                ActivityOptions.newBuilder()
+                                                .setTaskQueue(request.mediaTaskQueue())
+                                                .setStartToCloseTimeout(Duration.ofMinutes(30))
+                                                .setRetryOptions(RetryOptions.newBuilder()
+                                                                .setMaximumAttempts(3)
+                                                                .setInitialInterval(Duration.ofSeconds(2))
+                                                                .build())
+                                                .build());
+
+                AsrActivities asrActivities = Workflow.newActivityStub(
+                                AsrActivities.class,
+                                ActivityOptions.newBuilder()
+                                                .setTaskQueue(request.asrTaskQueue())
+                                                .setStartToCloseTimeout(Duration.ofMinutes(30))
+                                                .setRetryOptions(RetryOptions.newBuilder()
+                                                                .setMaximumAttempts(3)
+                                                                .setInitialInterval(Duration.ofSeconds(2))
+                                                                .build())
+                                                .build());
+
+                DiarizationActivities diarizationActivities = Workflow.newActivityStub(
+                                DiarizationActivities.class,
+                                ActivityOptions.newBuilder()
+                                                .setTaskQueue(request.asrTaskQueue())
+                                                .setStartToCloseTimeout(Duration.ofMinutes(30))
+                                                .setRetryOptions(RetryOptions.newBuilder()
+                                                                .setMaximumAttempts(3)
+                                                                .setInitialInterval(Duration.ofSeconds(2))
+                                                                .build())
+                                                .build());
+
+                AnalysisActivities analysisActivities = Workflow.newActivityStub(
+                                AnalysisActivities.class,
+                                ActivityOptions.newBuilder()
+                                                .setTaskQueue(request.asrTaskQueue())
+                                                .setStartToCloseTimeout(Duration.ofMinutes(30))
+                                                .setRetryOptions(RetryOptions.newBuilder()
+                                                                .setMaximumAttempts(3)
+                                                                .setInitialInterval(Duration.ofSeconds(2))
+                                                                .build())
+                                                .build());
+
+                LockActivities lockActivities = Workflow.newActivityStub(
+                                LockActivities.class,
+                                ActivityOptions.newBuilder()
+                                                .setTaskQueue(request.asrTaskQueue())
+                                                .setStartToCloseTimeout(Duration.ofMinutes(5))
+                                                .setRetryOptions(RetryOptions.newBuilder()
+                                                                .setMaximumAttempts(3)
+                                                                .setInitialInterval(Duration.ofSeconds(2))
+                                                                .build())
+                                                .build());
+
+                try {
+                        status = "PROCESSING";
+
+                        // --- Global ASR lock: only one ASR job proceeds at a time ---
+                        String workflowId = Workflow.getInfo().getWorkflowId();
+                        currentStep = "WAITING";
+                        progressPercent = 0;
+
+                        if (!lockActivities.acquireAsrLock(request.jobId())) {
+                                // Lock is held by another job — register in the wait queue,
+                                // then block until we receive a wakeUp signal (zero timer events).
+                                logger.info("Job {} registering for ASR execution slot (workflow {})...",
+                                                request.jobId(), workflowId);
+                                lockActivities.registerForLock(request.jobId(), workflowId);
+
+                                // Await the signal. Safety timeout prevents infinite wait if
+                                // the signal is somehow lost (e.g. worker crash + queue corruption).
+                                Workflow.await(Duration.ofHours(24), () -> wakeUpReceived);
+
+                                // Retry acquire (the signaler should have released the lock).
+                                if (!lockActivities.acquireAsrLock(request.jobId())) {
+                                        // Signal was likely stale — unregister and try a fresh acquire.
+                                        lockActivities.unregisterFromLock(request.jobId(), workflowId);
+                                        // Fall back to polling as a safety net (rare).
+                                        while (!lockActivities.acquireAsrLock(request.jobId())) {
+                                                Workflow.sleep(Duration.ofSeconds(30));
+                                        }
+                                }
+                        }
+
+                        wakeUpReceived = false; // Reset for next usage (if any)
+                        logger.info("Job {} acquired ASR lock, proceeding with processing.", request.jobId());
+
+                        currentStep = "NORMALIZING";
+                        progressPercent = 5;
+                        logger.info("Starting workflow for job {}", request.jobId());
+
+                        String normalizedKey = mediaActivities.validateAndNormalize(request.inputObjectKey(),
+                                        request.jobId(),
+                                        request.targetBucket());
+
+                        currentStep = "CHUNKING";
+                        progressPercent = 10;
+                        List<ChunkInfo> chunks = mediaActivities.chunkAudio(normalizedKey, request.jobId(),
+                                        request.targetBucket());
+                        totalChunks = chunks.size();
+                        completedChunks = 0;
+
+                        currentStep = "TRANSCRIBING";
+                        List<String> chunkTranscripts = new ArrayList<>();
+                        for (int i = 0; i < chunks.size(); i++) {
+                                ChunkInfo chunk = chunks.get(i);
+
+                                // Transcribing Phase
+                                currentStep = "TRANSCRIBING";
+                                String segmentsJson = asrActivities.transcribeChunk(chunk, request.jobId(),
+                                                request.targetBucket());
+                                // Update progress: Transcribe contributes 30% total
+                                int transcribedProgress = Math.min(30, ((i + 1) * 30) / Math.max(totalChunks, 1));
+                                int diarizedProgress = Math.min(30, (i * 30) / Math.max(totalChunks, 1));
+                                progressPercent = 10 + transcribedProgress + diarizedProgress;
+
+                                // Diarizing Phase
+                                currentStep = "DIARIZING";
+                                chunkTranscripts.add(
+                                                diarizationActivities.diarizeChunk(chunk, segmentsJson, request.jobId(),
+                                                                request.targetBucket()));
+                                // Update progress: Diarize contributes 30% total
+                                diarizedProgress = Math.min(30, ((i + 1) * 30) / Math.max(totalChunks, 1));
+                                progressPercent = 10 + transcribedProgress + diarizedProgress;
+
+                                completedChunks = i + 1;
+                        }
+
+                        currentStep = "MERGING";
+                        progressPercent = 75;
+                        ArtifactPaths artifactPaths = asrActivities.mergeOutputs(chunkTranscripts, request.jobId(),
+                                        request.targetBucket());
+                        transcriptObjectKey = artifactPaths.transcriptJsonKey();
+
+                        currentStep = "REFINING_SPEAKERS";
+                        progressPercent = 80;
+                        transcriptObjectKey = analysisActivities.refineSpeakers(request.jobId(), transcriptObjectKey,
+                                        request.targetBucket());
+
+                        // Finalize refinement: Update SRT/VTT/SpeakerMap and delete chunks
+                        asrActivities.finalizeRefinement(request.jobId(), transcriptObjectKey, request.targetBucket());
+
+                        currentStep = "TOPIC_ANALYSIS";
+                        progressPercent = 85;
+                        analysisActivities.extractTopics(request.jobId(), transcriptObjectKey, request.targetBucket());
+                        analysisActivities.translateTopicsToEnglish(request.jobId(), request.targetBucket());
+
+                        currentStep = "SUMMARIZING";
+                        progressPercent = 90;
+                        analysisActivities.summarizeMalay(request.jobId(), transcriptObjectKey, request.targetBucket());
+                        analysisActivities.translateSummariesToEnglish(request.jobId(), request.targetBucket());
+
+                        currentStep = "THEMATIC_ANALYSIS";
+                        progressPercent = 95;
+                        analysisActivities.analyzeThemesMalay(request.jobId(), transcriptObjectKey,
+                                        request.targetBucket());
+                        analysisActivities.translateThemesToEnglish(request.jobId(), request.targetBucket());
+
+                        // Release the ASR lock and get the next waiter's workflowId
+                        String nextWaiterWorkflowId = lockActivities.releaseAsrLock(request.jobId());
+
+                        // Signal the next queued workflow to wake up
+                        if (nextWaiterWorkflowId != null) {
+                                logger.info("Signalling next ASR waiter: workflow {}", nextWaiterWorkflowId);
+                                AsrWorkflow nextWorkflow = Workflow.newExternalWorkflowStub(AsrWorkflow.class,
+                                                nextWaiterWorkflowId);
+                                nextWorkflow.wakeUp();
+                        }
+
+                        status = "COMPLETED";
+                        currentStep = "DONE";
+                        progressPercent = 100;
+                } catch (Exception e) {
+                        // Best-effort cleanup: release the lock if we hold it, and remove
+                        // ourselves from the wait queue if we registered there.
+                        String myWorkflowId = Workflow.getInfo().getWorkflowId();
+                        try {
+                                lockActivities.unregisterFromLock(request.jobId(), myWorkflowId);
+                        } catch (Exception ignored) {
+                        }
+                        try {
+                                String nextWaiterWorkflowId = lockActivities.releaseAsrLock(request.jobId());
+                                if (nextWaiterWorkflowId != null) {
+                                        AsrWorkflow nextWorkflow = Workflow.newExternalWorkflowStub(AsrWorkflow.class,
+                                                        nextWaiterWorkflowId);
+                                        nextWorkflow.wakeUp();
+                                }
+                        } catch (Exception ignored) {
+                                // best-effort
+                        }
+
+                        if (e.getMessage() != null && e.getMessage().contains("Activity canceled")) {
+                                status = "CANCELLED";
+                                currentStep = "CANCELLED";
+                                errorMessage = "Workflow was cancelled";
+                        } else {
+                                status = "FAILED";
+                                currentStep = "FAILED";
+                                errorMessage = e.getMessage();
+                        }
+                        throw e;
+                }
+        }
+
+        @Override
+        public WorkflowJobStatus getStatus() {
+                return new WorkflowJobStatus(
+                                status,
+                                currentStep,
+                                progressPercent,
+                                totalChunks,
+                                completedChunks,
+                                transcriptObjectKey,
+                                errorMessage);
+        }
 }

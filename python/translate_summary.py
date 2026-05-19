@@ -63,7 +63,7 @@ def main():
     }
 
     try:
-        res = requests.post(ollama_url, json=payload, timeout=300)
+        res = requests.post(ollama_url, json=payload, timeout=1800)
         res.raise_for_status()
         translated_text = json.loads(res.json().get("response", "{}")).get("summaryEnglish", "Failed to translate.")
         summary_data["summaryEnglish"] = translated_text

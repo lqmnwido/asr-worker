@@ -65,7 +65,7 @@ def main():
                 "stream": False,
                 "format": "json",
                 "options": {"temperature": 0.4, "num_ctx": 8192, "num_predict": 2048}
-            }, timeout=600)
+            }, timeout=1800)
             res.raise_for_status()
             raw_themes = json.loads(res.json().get("response", "{}")).get("themes", [])
             themes = []

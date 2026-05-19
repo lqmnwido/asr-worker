@@ -24,6 +24,7 @@ spring:
           - asrActivitiesImpl
           - diarizationActivitiesImpl
           - analysisActivitiesImpl
+          - lockActivitiesImpl
 
 management:
   endpoints:
@@ -50,6 +51,7 @@ app:
     thematic-script-path: ${THEMATIC_SCRIPT_PATH:python/thematic.py}
     translate-thematic-script-path: ${TRANSLATE_THEMATIC_SCRIPT_PATH:python/translate_thematic.py}
     topic-script-path: ${TOPIC_SCRIPT_PATH:python/topic.py}
+    translate-topic-script-path: ${TRANSLATE_TOPIC_SCRIPT_PATH:python/translate_topic.py}
     refine-script-path: ${REFINE_SCRIPT_PATH:python/refine_speakers.py}
     working-dir: ${ASR_WORK_DIR:/tmp/temporal-asr-poc}
     chunk-seconds: ${ASR_CHUNK_SECONDS:30}
