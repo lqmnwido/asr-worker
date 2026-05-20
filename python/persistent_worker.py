@@ -105,6 +105,59 @@ except Exception as e:
 (get_speech_timestamps, _, _, _, _) = utils
 vad_model.to(speechbrain_device)
 
+# -----------------------------
+# GLOBAL SPEAKER GALLERY (across chunks)
+# -----------------------------
+# Maintains running centroids per speaker across all chunks in a job.
+# Reset for each new job (when chunk_index == 1).
+speaker_gallery = {}       # {speaker_id: centroid_embedding}
+next_speaker_id = 1
+SPEAKER_SIMILARITY_THRESHOLD = float(os.environ.get("SPEAKER_SIMILARITY_THRESHOLD", "0.50"))
+
+
+def match_or_create_speaker(embedding):
+    """
+    Given an L2-normalized embedding, either:
+    - Returns an existing speaker ID if cosine similarity >= threshold
+    - Creates a new speaker ID otherwise
+    Updates the running centroid on match (exponential moving average).
+    """
+    global speaker_gallery, next_speaker_id
+
+    if not speaker_gallery:
+        sid = f"Speaker_{next_speaker_id}"
+        next_speaker_id += 1
+        speaker_gallery[sid] = embedding.copy()
+        return sid
+
+    best_sid = None
+    best_sim = -1.0
+    for sid, centroid in speaker_gallery.items():
+        sim = float(np.dot(embedding, centroid))  # cosine = dot product for L2-normed vectors
+        if sim > best_sim:
+            best_sim = sim
+            best_sid = sid
+
+    if best_sim >= SPEAKER_SIMILARITY_THRESHOLD and best_sid is not None:
+        # Running EMA update: smooth centroid drift over time
+        speaker_gallery[best_sid] = speaker_gallery[best_sid] * 0.7 + embedding * 0.3
+        speaker_gallery[best_sid] /= (np.linalg.norm(speaker_gallery[best_sid]) + 1e-6)
+        return best_sid
+
+    # Below threshold — new speaker
+    sid = f"Speaker_{next_speaker_id}"
+    next_speaker_id += 1
+    speaker_gallery[sid] = embedding.copy()
+    return sid
+
+
+def reset_speaker_gallery():
+    """Reset gallery for a new job."""
+    global speaker_gallery, next_speaker_id
+    speaker_gallery = {}
+    next_speaker_id = 1
+
+
 def process_task(task):
     action = task.get("action")
     
@@ -149,7 +202,13 @@ def process_task(task):
         audio_path = task["audio_path"]
         segments = json.loads(task["segments_json"])
         offset = task.get("start_offset", 0.0)
-        
+        chunk_index = task.get("chunk_index", 0)
+
+        # Reset the speaker gallery on the first chunk of each job
+        if chunk_index == 1:
+            reset_speaker_gallery()
+            sys.stderr.write(f"--- Speaker gallery reset for new job: {task.get('job_id', '?')} ---\n")
+
         audio, fs = sf.read(audio_path)
         if len(audio.shape) > 1: audio = np.mean(audio, axis=1)
 
@@ -162,7 +221,7 @@ def process_task(task):
 
             t_chunk = torch.from_numpy(chunk).float().to(speechbrain_device)
             speech_ts = get_speech_timestamps(t_chunk, vad_model, sampling_rate=16000)
-            
+
             if not speech_ts:
                 seg["speaker"] = "SILENCE"
             else:
@@ -170,7 +229,7 @@ def process_task(task):
                 speech_parts = []
                 for ts in speech_ts:
                     speech_parts.append(t_chunk[ts['start']:ts['end']])
-                
+
                 if not speech_parts:
                     seg["speaker"] = "SILENCE"
                 else:
@@ -180,12 +239,17 @@ def process_task(task):
                         seg["speaker"] = "SILENCE"
                     else:
                         with torch.no_grad():
-                            # SpeechBrain works best on ~2-4s, but can handle more.
-                            # For very long segments, we'll just use the whole speech part.
                             emb = encoder.encode_batch(speech_audio.unsqueeze(0)).squeeze().cpu().numpy()
-                        seg["embedding"] = (emb / (np.linalg.norm(emb) + 1e-6)).tolist()
-                        seg["speaker"] = "Unknown"
+                        embedding = emb / (np.linalg.norm(emb) + 1e-6)
+                        seg["embedding"] = embedding.tolist()
+                        # Cross-chunk gallery matching
+                        seg["speaker"] = match_or_create_speaker(embedding)
             results.append(seg)
+
+        sys.stderr.write(
+            f"--- Gallery after chunk {chunk_index:03d}: "
+            f"{len(speaker_gallery)} speaker(s) ---\n"
+        )
 
         # Upload to MinIO
         client = Minio(task["minio_url"].replace("http://",""), task["minio_access_key"], task["minio_secret_key"], secure=False)
