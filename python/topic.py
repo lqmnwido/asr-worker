@@ -92,7 +92,7 @@ Transcription with Timestamps:
                 "prompt": prompt,
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0.3, "num_ctx": 8192, "num_predict": 4096}
+                "options": {"temperature": 0.3, "num_ctx": 32000, "num_predict": 8192}
             }, timeout=1800)
             res.raise_for_status()
             raw = json.loads(res.json().get("response", "{}"))
