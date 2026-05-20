@@ -219,23 +219,24 @@ public class AsrWorkflowImpl implements AsrWorkflow {
                         currentStep = "DONE";
                         progressPercent = 100;
                 } catch (Exception e) {
-                        // Best-effort cleanup: release the lock if we hold it, and remove
-                        // ourselves from the wait queue if we registered there.
-                        String myWorkflowId = Workflow.getInfo().getWorkflowId();
-                        try {
-                                lockActivities.unregisterFromLock(request.jobId(), myWorkflowId);
-                        } catch (Exception ignored) {
-                        }
-                        try {
-                                String nextWaiterWorkflowId = lockActivities.releaseAsrLock(request.jobId());
-                                if (nextWaiterWorkflowId != null) {
-                                        AsrWorkflow nextWorkflow = Workflow.newExternalWorkflowStub(AsrWorkflow.class,
-                                                        nextWaiterWorkflowId);
-                                        nextWorkflow.wakeUp();
+                        // Shield cleanup from workflow cancellation — otherwise the cleanup
+                        // activity calls themselves get cancelled and the lock stays held.
+                        Workflow.newDetachedCancellationScope(() -> {
+                                try {
+                                        lockActivities.unregisterFromLock(request.jobId(),
+                                                        Workflow.getInfo().getWorkflowId());
+                                } catch (Exception ignored) {
                                 }
-                        } catch (Exception ignored) {
-                                // best-effort
-                        }
+                                try {
+                                        String nextWaiter = lockActivities.releaseAsrLock(request.jobId());
+                                        if (nextWaiter != null) {
+                                                AsrWorkflow nextWorkflow = Workflow
+                                                                .newExternalWorkflowStub(AsrWorkflow.class, nextWaiter);
+                                                nextWorkflow.wakeUp();
+                                        }
+                                } catch (Exception ignored) {
+                                }
+                        }).run();
 
                         if (e.getMessage() != null && e.getMessage().contains("Activity canceled")) {
                                 status = "CANCELLED";

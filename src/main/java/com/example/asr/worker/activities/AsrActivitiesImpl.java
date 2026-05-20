@@ -28,7 +28,7 @@ import java.util.List;
 import java.util.Map;
 
 @Component("asrActivitiesImpl")
-@ActivityImpl(workers = {"asrWorker"})
+@ActivityImpl(workers = { "asrWorker" })
 public class AsrActivitiesImpl implements AsrActivities {
 
     private static final Logger logger = LoggerFactory.getLogger(AsrActivitiesImpl.class);
@@ -40,10 +40,10 @@ public class AsrActivitiesImpl implements AsrActivities {
     private final Path workingDir;
 
     public AsrActivitiesImpl(MinioClient minioClient,
-                             ObjectMapper objectMapper,
-                             @Value("${app.minio.bucket}") String bucket,
-                             PythonSidecarManager sidecarManager,
-                             @Value("${app.tools.working-dir}") String workingDir) {
+            ObjectMapper objectMapper,
+            @Value("${app.minio.bucket}") String bucket,
+            PythonSidecarManager sidecarManager,
+            @Value("${app.tools.working-dir}") String workingDir) {
         this.minioClient = minioClient;
         this.objectMapper = objectMapper;
         this.bucket = bucket;
@@ -72,26 +72,31 @@ public class AsrActivitiesImpl implements AsrActivities {
             }
 
             logger.info("Transcribing chunk {} via Persistent Pipe-Worker", chunkInfo.index());
-            
+
             Map<String, Object> task = new HashMap<>();
             task.put("action", "transcribe");
             task.put("audio_path", chunkFile.toAbsolutePath().toString());
             task.put("start_offset", chunkInfo.startOffset());
 
             JsonNode response = sidecarManager.sendTask(task);
-            
+
             if (response == null || response.get("status") == null) {
-                throw new RuntimeException("Transcription failed: Sidecar returned null or missing status. Raw response: " + (response != null ? response.toString() : "null"));
+                throw new RuntimeException(
+                        "Transcription failed: Sidecar returned null or missing status. Raw response: "
+                                + (response != null ? response.toString() : "null"));
             }
 
             if (!"success".equals(response.get("status").asText())) {
-                String errorMsg = (response.get("message") != null) ? response.get("message").asText() : "Unknown error";
+                String errorMsg = (response.get("message") != null) ? response.get("message").asText()
+                        : "Unknown error";
                 throw new RuntimeException("Transcription failed: " + errorMsg);
             }
 
             JsonNode segments = response.get("segments");
             if (segments == null) {
-                throw new RuntimeException("Transcription failed: 'segments' field is missing in successful response. Raw response: " + response.toString());
+                throw new RuntimeException(
+                        "Transcription failed: 'segments' field is missing in successful response. Raw response: "
+                                + response.toString());
             }
 
             return objectMapper.writeValueAsString(segments);
@@ -101,9 +106,11 @@ public class AsrActivitiesImpl implements AsrActivities {
     }
 
     @Override
-    public String transcribeChunkWithDiarization(ChunkInfo chunkInfo, String diarizationJson, String jobId, String bucket) {
-        return diarizationJson; 
+    public String transcribeChunkWithDiarization(ChunkInfo chunkInfo, String diarizationJson, String jobId,
+            String bucket) {
+        return diarizationJson;
     }
+
     @Override
     public ArtifactPaths mergeOutputs(List<String> chunkTranscriptKeys, String jobId, String bucket) {
         logger.info("Merging outputs for job {}", jobId);
@@ -116,7 +123,8 @@ public class AsrActivitiesImpl implements AsrActivities {
                     logger.warn("Skipping invalid or null chunk key: {}", chunkKey);
                     continue;
                 }
-                try (InputStream is = minioClient.getObject(GetObjectArgs.builder().bucket(bucket).object(chunkKey).build())) {
+                try (InputStream is = minioClient
+                        .getObject(GetObjectArgs.builder().bucket(bucket).object(chunkKey).build())) {
                     JsonNode segments = objectMapper.readTree(is);
                     if (segments.isArray()) {
                         for (JsonNode segment : segments) {
@@ -124,11 +132,16 @@ public class AsrActivitiesImpl implements AsrActivities {
                             double start = ((Number) segMap.get("start")).doubleValue();
                             double end = ((Number) segMap.get("end")).doubleValue();
 
-                            if (start > lastEndTime - 0.1) {
+                            // Include segment if it extends past the overlap region
+                            // (chunks overlap by 2s, so segments from the next chunk may
+                            // start before lastEndTime but still contain new content)
+                            if (end > lastEndTime - 0.1) {
                                 segMap.put("startSeconds", start);
                                 segMap.put("endSeconds", end);
                                 allSegments.add(segMap);
-                                lastEndTime = end;
+                                if (end > lastEndTime) {
+                                    lastEndTime = end;
+                                }
                             }
                         }
                     }
@@ -148,7 +161,7 @@ public class AsrActivitiesImpl implements AsrActivities {
 
             String json = objectMapper.writerWithDefaultPrettyPrinter().writeValueAsString(payload);
             String jsonKey = putObject("results/%s/transcript.json".formatted(jobId), json, "application/json", bucket);
-            
+
             return new ArtifactPaths(jsonKey, jsonKey, jsonKey);
         } catch (Exception e) {
             throw new RuntimeException("Failed to merge outputs", e);
@@ -159,7 +172,8 @@ public class AsrActivitiesImpl implements AsrActivities {
     public void finalizeRefinement(String jobId, String transcriptKey, String bucket) {
         logger.info("Finalizing refinement and generating subtitles for job {}", jobId);
         try {
-            InputStream is = minioClient.getObject(GetObjectArgs.builder().bucket(bucket).object(transcriptKey).build());
+            InputStream is = minioClient
+                    .getObject(GetObjectArgs.builder().bucket(bucket).object(transcriptKey).build());
             JsonNode data = objectMapper.readTree(is);
             JsonNode segments = data.get("segments");
 
@@ -180,7 +194,7 @@ public class AsrActivitiesImpl implements AsrActivities {
             JsonNode seg = segments.get(i);
             sb.append(i + 1).append("\n");
             sb.append(formatTimeSrt(seg.get("startSeconds").asDouble())).append(" --> ")
-              .append(formatTimeSrt(seg.get("endSeconds").asDouble())).append("\n");
+                    .append(formatTimeSrt(seg.get("endSeconds").asDouble())).append("\n");
             sb.append(seg.get("speaker").asText()).append(": ").append(seg.get("text").asText()).append("\n\n");
         }
         return sb.toString();
@@ -190,7 +204,7 @@ public class AsrActivitiesImpl implements AsrActivities {
         StringBuilder sb = new StringBuilder("WEBVTT\n\n");
         for (JsonNode seg : segments) {
             sb.append(formatTimeVtt(seg.get("startSeconds").asDouble())).append(" --> ")
-              .append(formatTimeVtt(seg.get("endSeconds").asDouble())).append("\n");
+                    .append(formatTimeVtt(seg.get("endSeconds").asDouble())).append("\n");
             sb.append(seg.get("speaker").asText()).append(": ").append(seg.get("text").asText()).append("\n\n");
         }
         return sb.toString();

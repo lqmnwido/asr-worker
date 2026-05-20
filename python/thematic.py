@@ -64,7 +64,7 @@ def main():
                 "prompt": prompt,
                 "stream": False,
                 "format": "json",
-                "options": {"temperature": 0.4, "num_ctx": 8192, "num_predict": 2048}
+                "options": {"temperature": 0.4, "num_ctx": 32000, "num_predict": 4096}
             }, timeout=1800)
             res.raise_for_status()
             raw_themes = json.loads(res.json().get("response", "{}")).get("themes", [])
