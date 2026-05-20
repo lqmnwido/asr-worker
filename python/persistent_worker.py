@@ -173,7 +173,11 @@ def process_task(task):
                 language="ms",
                 temperature=0.0,
                 vad_filter=True,
-                vad_parameters=dict(min_silence_duration_ms=1000),
+                vad_parameters=dict(
+                    min_silence_duration_ms=500,   # was 1000 — catch shorter pauses
+                    threshold=0.3,                  # was default ~0.5 — more sensitive to soft speech
+                    speech_pad_ms=200,              # smaller padding around speech
+                ),
                 condition_on_previous_text=False,
                 initial_prompt="This is a Malaysian conversation, it might contain Manglish like 'boleh', 'tak', 'okay', 'can', 'lah'."
             )
@@ -182,14 +186,22 @@ def process_task(task):
 
         results = []
         if segments is not None:
+            # Known Whisper hallucinations (common in Malay models during silence/noise)
+            known_hallucinations = {
+                "terima kasih kerana menonton",
+                "terima kasih telah menonton",
+                "thank you for watching",
+                "terima kasih",
+                "terima kasih kerana menonton video ini",
+            }
             try:
                 for s in segments:
                     text = s.text.strip()
-                    # Filter out known hallucinations (common in Malay Whisper models during silence)
+                    # Filter out known hallucinations
                     clean_text = text.lower().replace("!", "").replace(".", "").strip()
-                    if clean_text == "terima kasih kerana menonton":
+                    if clean_text in known_hallucinations:
                         continue
-                    
+
                     results.append({"start": s.start + offset, "end": s.end + offset, "text": text})
             except Exception as e:
                 return {"status": "error", "message": f"Iteration error: {str(e)}"}
