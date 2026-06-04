@@ -5,10 +5,12 @@ import io
 import requests
 from minio import Minio
 
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--job-id", required=True)
-    parser.add_argument("--transcript-key", required=True)
+    parser.add_argument("--transcript-key")
+    parser.add_argument("--chunk-key")
     parser.add_argument("--minio-url", required=True)
     parser.add_argument("--minio-access-key", required=True)
     parser.add_argument("--minio-secret-key", required=True)
@@ -24,10 +26,25 @@ def main():
         secure=args.minio_url.startswith("https"),
     )
 
-    # 1. Download transcript
-    response = client.get_object(args.minio_bucket, args.transcript_key)
+    # 1. Determine input source: full transcript or single chunk
+    is_chunk_mode = bool(args.chunk_key)
+    transcript_key = args.chunk_key if is_chunk_mode else args.transcript_key
+
+    response = client.get_object(args.minio_bucket, transcript_key)
     transcript_data = json.loads(response.read().decode("utf-8"))
-    full_text = transcript_data.get("text", "").strip()
+
+    if is_chunk_mode:
+        segments = transcript_data.get("segments", [])
+        chunk_index = transcript_data.get("chunkIndex", 1)
+        total_chunks = transcript_data.get("totalChunks", 1)
+        full_text = "\n".join(
+            f"{s.get('speaker', 'Speaker')}: {s.get('text', '')}" for s in segments
+        )
+    else:
+        segments = transcript_data.get("segments", [])
+        chunk_index = None
+        total_chunks = None
+        full_text = transcript_data.get("text", "").strip()
 
     if not full_text:
         themes = []
@@ -37,12 +54,12 @@ def main():
         prompt = f"""
         Role: Expert Content Analyst
         Task: Perform a deep thematic analysis of the provided transcription in Malay.
-        
+
         Requirements (Identify 3-5 themes):
         1. Theme Title: A concise name for the theme in Malay.
         2. Description: A detailed paragraph explaining how this theme appears in the transcript (in Malay).
         3. Points/Sub-themes: A list of specific keywords, events, or entities mentioned in the text related to this theme (in Malay).
-        
+
         Output MUST be in this exact JSON structure:
         {{
           "themes": [
@@ -81,17 +98,25 @@ def main():
         except Exception as e:
             themes = [{"themeMalay": "Error", "descriptionMalay": str(e), "pointsMalay": []}]
 
-    # 3. Save to thematic.json
+    # 3. Save — per-chunk or full result
+    if is_chunk_mode:
+        thematic_key = f"results/{args.job_id}/chunks/themes_chunk_{chunk_index}.json"
+    else:
+        thematic_key = f"results/{args.job_id}/thematic.json"
+
     thematic_payload = {
         "jobId": args.job_id,
         "themes": themes,
-        "model": args.ollama_model
+        "model": args.ollama_model,
     }
-    
+    if is_chunk_mode:
+        thematic_payload["chunkIndex"] = chunk_index
+        thematic_payload["totalChunks"] = total_chunks
+
     thematic_json = json.dumps(thematic_payload, indent=2).encode("utf-8")
-    thematic_key = f"results/{args.job_id}/thematic.json"
     client.put_object(args.minio_bucket, thematic_key, io.BytesIO(thematic_json), len(thematic_json), content_type="application/json")
     print(thematic_key)
+
 
 if __name__ == "__main__":
     main()

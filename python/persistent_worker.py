@@ -158,28 +158,113 @@ def reset_speaker_gallery():
     next_speaker_id = 1
 
 
+def deduplicate_repetitions(text, max_repeat=3):
+    """
+    Collapse consecutive repeated words/phrases — a common Whisper hallucination.
+    Handles Malay, English (Manglish), and Arabic script by using token-level
+    comparison rather than regex word boundaries.
+
+    Examples:
+      "takut, takut, takut, takut"  -> "takut"
+      "Puan Puan Puan Puan"         -> "Puan"
+      "warahmatullahi warahmatullahi warahmatullahi" -> "warahmatullahi"
+    """
+    import re
+
+    # Tokenize: split on whitespace, keep punctuation attached to tokens
+    tokens = text.split()
+    if len(tokens) < max_repeat + 1:
+        return text
+
+    # Phase 1: Collapse consecutive identical single tokens
+    collapsed = []
+    i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        # Normalise for comparison (lowercase, strip trailing punctuation)
+        key = token.lower().rstrip(",.;!?")
+        count = 1
+        while i + count < len(tokens):
+            next_key = tokens[i + count].lower().rstrip(",.;!?")
+            if next_key == key:
+                count += 1
+            else:
+                break
+        # Keep at most max_repeat occurrences
+        collapsed.extend([token] * min(count, max_repeat))
+        i += count
+
+    if len(collapsed) == len(tokens) and collapsed == tokens:
+        return text  # no change
+
+    # Phase 2: Collapse consecutive repeated 2-to-3-token phrases
+    for n in (3, 2):
+        i = 0
+        while i + n <= len(collapsed):
+            phrase_tokens = collapsed[i:i + n]
+            phrase_lower = [t.lower().rstrip(",.;!?") for t in phrase_tokens]
+            repeat_start = i + n
+            repeat_count = 1
+            while repeat_start + n <= len(collapsed):
+                next_phrase = collapsed[repeat_start:repeat_start + n]
+                next_lower = [t.lower().rstrip(",.;!?") for t in next_phrase]
+                if next_lower == phrase_lower:
+                    repeat_count += 1
+                    repeat_start += n
+                else:
+                    break
+            if repeat_count > max_repeat:
+                del collapsed[i + n:repeat_start]
+            i += n
+
+    result = " ".join(collapsed)
+    # Clean extra spaces around punctuation that might result from collapsing
+    result = re.sub(r'\s+([,.;!?])', r'\1', result)
+    return result
+
+
 def process_task(task):
     action = task.get("action")
-    
+
     if action == "transcribe":
         audio_path = task["audio_path"]
         offset = task.get("start_offset", 0.0)
-        
+
         # Ensure we catch potential initialization errors early
         try:
             segments, info = whisper_model.transcribe(
-                audio_path, 
-                beam_size=5, 
+                audio_path,
+                beam_size=5,
                 language="ms",
-                temperature=0.0,
+                # Temperature fallback: try cold first, then warm up to break
+                # repetition loops that Whisper falls into on uncertain audio.
+                temperature=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
                 vad_filter=True,
                 vad_parameters=dict(
-                    min_silence_duration_ms=500,   # was 1000 — catch shorter pauses
-                    threshold=0.3,                  # was default ~0.5 — more sensitive to soft speech
-                    speech_pad_ms=200,              # smaller padding around speech
+                    min_silence_duration_ms=500,
+                    threshold=0.3,
+                    speech_pad_ms=200,
                 ),
                 condition_on_previous_text=False,
-                initial_prompt="This is a Malaysian conversation, it might contain Manglish like 'boleh', 'tak', 'okay', 'can', 'lah'."
+                initial_prompt=(
+                    "Ini adalah perbualan Malaysia. Contoh ayat: "
+                    "Assalamualaikum warahmatullahi wabarakatuh. "
+                    "Bismillahirrahmanirrahim, Alhamdulillah kita dapat berkumpul. "
+                    "Subhanallah, MasyaAllah, tabarakallah. "
+                    "﷽, bismillah, assalamualaikum. "
+                    "Wassalamualaikum warahmatullahi wabarakatuh. "
+                    "Ya Allah, Ya Rabbi, kau ampunilah dosa kami. "
+                    "Al-Fatihah, Alhamdulillahirrahmanirrahim. "
+                    "InsyaAllah, kita akan berjumpa lagi. "
+                    "Jazakallah khair, terima kasih. "
+                    "Astaghfirullah, nauzubillah. "
+                    "Innalillahi wainna ilaihi rajiun. "
+                    "Allahu akbar, Allahu akbar, Allahu akbar. "
+                    "This is a Malaysian conversation, it might contain Manglish "
+                    "like 'boleh', 'tak', 'okay', 'can', 'lah' and also Arabic "
+                    "words like السلام عليكم, بسم الله, الحمد لله, "
+                    "إن شاء الله, سبحان الله, ما شاء الله, أستغفر الله."
+                ),
             )
         except Exception as e:
             return {"status": "error", "message": f"Whisper initialization error: {str(e)}"}
@@ -197,11 +282,14 @@ def process_task(task):
             try:
                 for s in segments:
                     text = s.text.strip()
+                    if not text:
+                        continue
                     # Filter out known hallucinations
                     clean_text = text.lower().replace("!", "").replace(".", "").strip()
                     if clean_text in known_hallucinations:
                         continue
 
+                    text = deduplicate_repetitions(text)
                     results.append({"start": s.start + offset, "end": s.end + offset, "text": text})
             except Exception as e:
                 return {"status": "error", "message": f"Iteration error: {str(e)}"}

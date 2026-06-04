@@ -5,10 +5,12 @@ import io
 import requests
 from minio import Minio
 
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--job-id", required=True)
-    parser.add_argument("--transcript-key", required=True)
+    parser.add_argument("--transcript-key")
+    parser.add_argument("--chunk-key")
     parser.add_argument("--minio-url", required=True)
     parser.add_argument("--minio-access-key", required=True)
     parser.add_argument("--minio-secret-key", required=True)
@@ -24,10 +26,27 @@ def main():
         secure=args.minio_url.startswith("https"),
     )
 
-    # 1. Download transcript
-    response = client.get_object(args.minio_bucket, args.transcript_key)
+    # 1. Determine input source: full transcript or single chunk
+    is_chunk_mode = bool(args.chunk_key)
+    transcript_key = args.chunk_key if is_chunk_mode else args.transcript_key
+
+    # 1. Download transcript/chunk
+    response = client.get_object(args.minio_bucket, transcript_key)
     transcript_data = json.loads(response.read().decode("utf-8"))
-    full_text = transcript_data.get("text", "").strip()
+
+    if is_chunk_mode:
+        segments = transcript_data.get("segments", [])
+        chunk_index = transcript_data.get("chunkIndex", 1)
+        total_chunks = transcript_data.get("totalChunks", 1)
+        # Build text from segment text for this chunk
+        full_text = "\n".join(
+            f"{s.get('speaker', 'Speaker')}: {s.get('text', '')}" for s in segments
+        )
+    else:
+        segments = transcript_data.get("segments", [])
+        chunk_index = None
+        total_chunks = None
+        full_text = transcript_data.get("text", "").strip()
 
     if not full_text:
         summary_ms = "Tiada transkripsi tersedia."
@@ -37,12 +56,12 @@ def main():
         prompt = f"""
         Role: Professional Malay Summarizer
         Task: Analyze the transcription and create a detailed summary in Malay.
-        
+
         Requirements:
         1. The summary must be exactly one detailed and cohesive paragraph.
         2. Focus on key themes, speakers, and important takeaways.
         3. Output MUST be in valid JSON format with the key "summary".
-        
+
         Transcription:
         {full_text}
         """
@@ -60,18 +79,26 @@ def main():
         except Exception as e:
             summary_ms = f"Error: {str(e)}"
 
-    # 3. Save to summarize.json
+    # 3. Save — per-chunk or full result
+    if is_chunk_mode:
+        summary_key = f"results/{args.job_id}/chunks/summary_chunk_{chunk_index}.json"
+    else:
+        summary_key = f"results/{args.job_id}/summarize.json"
+
     summary_payload = {
         "jobId": args.job_id,
         "summaryMalay": summary_ms,
         "summaryEnglish": "Pending translation...",
-        "model": args.ollama_model
+        "model": args.ollama_model,
     }
-    
+    if is_chunk_mode:
+        summary_payload["chunkIndex"] = chunk_index
+        summary_payload["totalChunks"] = total_chunks
+
     summary_json = json.dumps(summary_payload, indent=2).encode("utf-8")
-    summary_key = f"results/{args.job_id}/summarize.json"
     client.put_object(args.minio_bucket, summary_key, io.BytesIO(summary_json), len(summary_json), content_type="application/json")
     print(summary_key)
+
 
 if __name__ == "__main__":
     main()
