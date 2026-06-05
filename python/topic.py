@@ -7,7 +7,8 @@ from minio import Minio
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--job-id", required=True)
-    parser.add_argument("--transcript-key", required=True)
+    parser.add_argument("--transcript-key")
+    parser.add_argument("--chunk-key")
     parser.add_argument("--minio-url", required=True)
     parser.add_argument("--minio-access-key", required=True)
     parser.add_argument("--minio-secret-key", required=True)
@@ -23,11 +24,25 @@ def main():
         secure=args.minio_url.startswith("https"),
     )
 
-    # 1. Download transcript
-    response = client.get_object(args.minio_bucket, args.transcript_key)
+    # 1. Determine input source: full transcript or single chunk
+    is_chunk_mode = bool(args.chunk_key)
+    transcript_key = args.chunk_key if is_chunk_mode else args.transcript_key
+
+    response = client.get_object(args.minio_bucket, transcript_key)
     transcript_data = json.loads(response.read().decode("utf-8"))
-    segments = transcript_data.get("segments", [])
-    full_text = transcript_data.get("text", "").strip()
+
+    if is_chunk_mode:
+        segments = transcript_data.get("segments", [])
+        chunk_index = transcript_data.get("chunkIndex", 1)
+        total_chunks = transcript_data.get("totalChunks", 1)
+        full_text = "\n".join(
+            f"{s.get('speaker', 'Speaker')}: {s.get('text', '')}" for s in segments
+        )
+    else:
+        segments = transcript_data.get("segments", [])
+        chunk_index = None
+        total_chunks = None
+        full_text = transcript_data.get("text", "").strip()
 
     # Build segment timeline for reference
     segment_timeline = []
@@ -123,15 +138,22 @@ Transcription with Timestamps:
         except Exception as e:
             topics = [{"title": "Error", "start": 0, "summary": str(e)}]
 
-    # 4. Save to topic.json
+    # 4. Save — per-chunk or full result
+    if is_chunk_mode:
+        topic_key = f"results/{args.job_id}/chunks/topics_chunk_{chunk_index}.json"
+    else:
+        topic_key = f"results/{args.job_id}/topic.json"
+
     topic_payload = {
         "jobId": args.job_id,
         "topics": topics,
         "model": args.ollama_model
     }
+    if is_chunk_mode:
+        topic_payload["chunkIndex"] = chunk_index
+        topic_payload["totalChunks"] = total_chunks
 
     topic_json = json.dumps(topic_payload, indent=2, ensure_ascii=False).encode("utf-8")
-    topic_key = f"results/{args.job_id}/topic.json"
     client.put_object(args.minio_bucket, topic_key, io.BytesIO(topic_json), len(topic_json), content_type="application/json")
     print(topic_key)
 

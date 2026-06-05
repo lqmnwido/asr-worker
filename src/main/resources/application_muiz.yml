@@ -24,6 +24,7 @@ spring:
           - asrActivitiesImpl
           - diarizationActivitiesImpl
           - analysisActivitiesImpl
+          - lockActivitiesImpl
 
 management:
   endpoints:
@@ -42,12 +43,20 @@ app:
     model: ${OLLAMA_MODEL:llama3.2:3b}
   tools:
     ffmpeg-path: ${FFMPEG_PATH:/usr/local/bin/ffmpeg}
+    ffprobe-path: ${FFPROBE_PATH:/usr/local/bin/ffprobe}
     python-executable: ${PYTHON_EXECUTABLE:python}
     diarize-script-path: ${DIARIZE_SCRIPT_PATH:python/diarize_and_match.py}
     summarize-script-path: ${SUMMARIZE_SCRIPT_PATH:python/summarize_malay.py}
     translate-summary-script-path: ${TRANSLATE_SUMMARY_SCRIPT_PATH:python/translate_summary.py}
+    finalize-summary-script-path: ${FINALIZE_SUMMARY_SCRIPT_PATH:python/finalize_summary.py}
     thematic-script-path: ${THEMATIC_SCRIPT_PATH:python/thematic.py}
     translate-thematic-script-path: ${TRANSLATE_THEMATIC_SCRIPT_PATH:python/translate_thematic.py}
+    topic-script-path: ${TOPIC_SCRIPT_PATH:python/topic.py}
+    translate-topic-script-path: ${TRANSLATE_TOPIC_SCRIPT_PATH:python/translate_topic.py}
     refine-script-path: ${REFINE_SCRIPT_PATH:python/refine_speakers.py}
+    chunk-transcript-script-path: ${CHUNK_TRANSCRIPT_SCRIPT_PATH:python/chunk_transcript.py}
+    merge-topics-script-path: ${MERGE_TOPICS_SCRIPT_PATH:python/merge_topics.py}
+    merge-summaries-script-path: ${MERGE_SUMMARIES_SCRIPT_PATH:python/merge_summaries.py}
+    merge-themes-script-path: ${MERGE_THEMES_SCRIPT_PATH:python/merge_thematics.py}
     working-dir: ${ASR_WORK_DIR:/tmp/temporal-asr-poc}
     chunk-seconds: ${ASR_CHUNK_SECONDS:30}

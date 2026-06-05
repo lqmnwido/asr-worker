@@ -188,20 +188,41 @@ public class AsrWorkflowImpl implements AsrWorkflow {
                         // Finalize refinement: Update SRT/VTT/SpeakerMap and delete chunks
                         asrActivities.finalizeRefinement(request.jobId(), transcriptObjectKey, request.targetBucket());
 
+                        // --- Chunked analysis pipeline ---
+                        currentStep = "CHUNKING_TRANSCRIPT";
+                        progressPercent = 83;
+                        List<String> chunkKeys = analysisActivities.chunkTranscript(request.jobId(),
+                                        transcriptObjectKey, request.targetBucket());
+
+                        // 1. Topics — per chunk, then merge + translate
                         currentStep = "TOPIC_ANALYSIS";
                         progressPercent = 85;
-                        analysisActivities.extractTopics(request.jobId(), transcriptObjectKey, request.targetBucket());
+                        for (String chunkKey : chunkKeys) {
+                                analysisActivities.extractTopicsChunk(request.jobId(), chunkKey,
+                                                request.targetBucket());
+                        }
+                        analysisActivities.mergeTopics(request.jobId(), request.targetBucket());
                         analysisActivities.translateTopicsToEnglish(request.jobId(), request.targetBucket());
 
+                        // 2. Summary — per chunk, then merge + translate
                         currentStep = "SUMMARIZING";
                         progressPercent = 90;
-                        analysisActivities.summarizeMalay(request.jobId(), transcriptObjectKey, request.targetBucket());
+                        for (String chunkKey : chunkKeys) {
+                                analysisActivities.summarizeChunk(request.jobId(), chunkKey,
+                                                request.targetBucket());
+                        }
+                        analysisActivities.mergeSummaries(request.jobId(), request.targetBucket());
+                        analysisActivities.finalizeSummary(request.jobId(), request.targetBucket());
                         analysisActivities.translateSummariesToEnglish(request.jobId(), request.targetBucket());
 
+                        // 3. Thematic — per chunk, then merge + translate
                         currentStep = "THEMATIC_ANALYSIS";
                         progressPercent = 95;
-                        analysisActivities.analyzeThemesMalay(request.jobId(), transcriptObjectKey,
-                                        request.targetBucket());
+                        for (String chunkKey : chunkKeys) {
+                                analysisActivities.analyzeThemesChunk(request.jobId(), chunkKey,
+                                                request.targetBucket());
+                        }
+                        analysisActivities.mergeThemes(request.jobId(), request.targetBucket());
                         analysisActivities.translateThemesToEnglish(request.jobId(), request.targetBucket());
 
                         // Release the ASR lock and get the next waiter's workflowId

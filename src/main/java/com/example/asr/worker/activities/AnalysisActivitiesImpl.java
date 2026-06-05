@@ -1,5 +1,6 @@
 package com.example.asr.worker.activities;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.minio.MinioClient;
 import io.temporal.spring.boot.ActivityImpl;
@@ -35,6 +36,12 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
     private final String topicScriptPath;
     private final String translateTopicScriptPath;
     private final String refineScriptPath;
+    private final String chunkTranscriptScriptPath;
+    private final String mergeTopicsScriptPath;
+    private final String mergeSummariesScriptPath;
+    private final String finalizeSummaryScriptPath;
+    private final String mergeThemesScriptPath;
+    private final ObjectMapper objectMapper;
     private final Path workingDir;
 
     public AnalysisActivitiesImpl(MinioClient minioClient,
@@ -42,6 +49,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
             @Value("${app.minio.url}") String minioUrl,
             @Value("${app.minio.access-key}") String minioAccessKey,
             @Value("${app.minio.secret-key}") String minioSecretKey,
+            ObjectMapper objectMapper,
             @Value("${app.ollama.host}") String ollamaHost,
             @Value("${app.ollama.model}") String ollamaModel,
             @Value("${app.tools.python-executable:python}") String pythonExecutable,
@@ -52,12 +60,18 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
             @Value("${app.tools.topic-script-path}") String topicScriptPath,
             @Value("${app.tools.translate-topic-script-path}") String translateTopicScriptPath,
             @Value("${app.tools.refine-script-path}") String refineScriptPath,
+            @Value("${app.tools.chunk-transcript-script-path}") String chunkTranscriptScriptPath,
+            @Value("${app.tools.merge-topics-script-path}") String mergeTopicsScriptPath,
+            @Value("${app.tools.merge-summaries-script-path}") String mergeSummariesScriptPath,
+            @Value("${app.tools.finalize-summary-script-path}") String finalizeSummaryScriptPath,
+            @Value("${app.tools.merge-themes-script-path}") String mergeThemesScriptPath,
             @Value("${app.tools.working-dir}") String workingDir) {
         this.minioClient = minioClient;
         this.bucket = bucket;
         this.minioUrl = minioUrl;
         this.minioAccessKey = minioAccessKey;
         this.minioSecretKey = minioSecretKey;
+        this.objectMapper = objectMapper;
         this.ollamaHost = ollamaHost;
         this.ollamaModel = ollamaModel;
         this.pythonExecutable = Path.of(pythonExecutable).toAbsolutePath().toString();
@@ -68,12 +82,17 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
         this.topicScriptPath = Path.of(topicScriptPath).toAbsolutePath().toString();
         this.translateTopicScriptPath = Path.of(translateTopicScriptPath).toAbsolutePath().toString();
         this.refineScriptPath = Path.of(refineScriptPath).toAbsolutePath().toString();
+        this.chunkTranscriptScriptPath = Path.of(chunkTranscriptScriptPath).toAbsolutePath().toString();
+        this.mergeTopicsScriptPath = Path.of(mergeTopicsScriptPath).toAbsolutePath().toString();
+        this.mergeSummariesScriptPath = Path.of(mergeSummariesScriptPath).toAbsolutePath().toString();
+        this.finalizeSummaryScriptPath = Path.of(finalizeSummaryScriptPath).toAbsolutePath().toString();
+        this.mergeThemesScriptPath = Path.of(mergeThemesScriptPath).toAbsolutePath().toString();
         this.workingDir = Path.of(workingDir);
     }
 
     @Override
     public String summarizeMalay(String jobId, String transcriptKey, String bucket) {
-        List<String> command = createBaseCommand(summarizeScriptPath, jobId, transcriptKey, bucket);
+        List<String> command = createBaseCommand(summarizeScriptPath, jobId, transcriptKey, null, bucket);
         command.add("--ollama-host");
         command.add(ollamaHost);
         command.add("--ollama-model");
@@ -97,7 +116,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
 
     @Override
     public String analyzeThemesMalay(String jobId, String transcriptKey, String bucket) {
-        List<String> command = createBaseCommand(thematicScriptPath, jobId, transcriptKey, bucket);
+        List<String> command = createBaseCommand(thematicScriptPath, jobId, transcriptKey, null, bucket);
         command.add("--ollama-host");
         command.add(ollamaHost);
         command.add("--ollama-model");
@@ -131,7 +150,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
 
     @Override
     public String refineSpeakers(String jobId, String transcriptKey, String bucket) {
-        List<String> command = createBaseCommand(refineScriptPath, jobId, transcriptKey, bucket);
+        List<String> command = createBaseCommand(refineScriptPath, jobId, transcriptKey, null, bucket);
         try {
             return runCommand(command, workingDir);
         } catch (Exception e) {
@@ -141,7 +160,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
 
     @Override
     public String extractTopics(String jobId, String transcriptKey, String bucket) {
-        List<String> command = createBaseCommand(topicScriptPath, jobId, transcriptKey, bucket);
+        List<String> command = createBaseCommand(topicScriptPath, jobId, transcriptKey, null, bucket);
         command.add("--ollama-host");
         command.add(ollamaHost);
         command.add("--ollama-model");
@@ -153,7 +172,107 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
         }
     }
 
-    private List<String> createBaseCommand(String script, String jobId, String transcriptKey, String bucket) {
+    // --- Chunked analysis pipeline ---
+
+    @Override
+    public List<String> chunkTranscript(String jobId, String transcriptKey, String bucket) {
+        logger.info("Chunking transcript for job {}: {}", jobId, transcriptKey);
+        List<String> command = createBaseCommand(chunkTranscriptScriptPath, jobId, transcriptKey, null, bucket);
+        try {
+            String output = runCommand(command, workingDir);
+            return objectMapper.readValue(output, new TypeReference<List<String>>() {});
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to chunk transcript", e);
+        }
+    }
+
+    @Override
+    public String extractTopicsChunk(String jobId, String chunkKey, String bucket) {
+        List<String> command = createBaseCommand(topicScriptPath, jobId, null, chunkKey, bucket);
+        command.add("--ollama-host");
+        command.add(ollamaHost);
+        command.add("--ollama-model");
+        command.add(ollamaModel);
+        try {
+            return runCommand(command, workingDir);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Override
+    public String mergeTopics(String jobId, String bucket) {
+        List<String> command = createBaseCommand(mergeTopicsScriptPath, jobId, null, null, bucket);
+        try {
+            return runCommand(command, workingDir);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Override
+    public String summarizeChunk(String jobId, String chunkKey, String bucket) {
+        List<String> command = createBaseCommand(summarizeScriptPath, jobId, null, chunkKey, bucket);
+        command.add("--ollama-host");
+        command.add(ollamaHost);
+        command.add("--ollama-model");
+        command.add(ollamaModel);
+        try {
+            return runCommand(command, workingDir);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Override
+    public String mergeSummaries(String jobId, String bucket) {
+        List<String> command = createBaseCommand(mergeSummariesScriptPath, jobId, null, null, bucket);
+        try {
+            return runCommand(command, workingDir);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Override
+    public String finalizeSummary(String jobId, String bucket) {
+        List<String> command = createBaseCommand(finalizeSummaryScriptPath, jobId, null, null, bucket);
+        command.add("--ollama-host");
+        command.add(ollamaHost);
+        command.add("--ollama-model");
+        command.add(ollamaModel);
+        try {
+            return runCommand(command, workingDir);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Override
+    public String analyzeThemesChunk(String jobId, String chunkKey, String bucket) {
+        List<String> command = createBaseCommand(thematicScriptPath, jobId, null, chunkKey, bucket);
+        command.add("--ollama-host");
+        command.add(ollamaHost);
+        command.add("--ollama-model");
+        command.add(ollamaModel);
+        try {
+            return runCommand(command, workingDir);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    @Override
+    public String mergeThemes(String jobId, String bucket) {
+        List<String> command = createBaseCommand(mergeThemesScriptPath, jobId, null, null, bucket);
+        try {
+            return runCommand(command, workingDir);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private List<String> createBaseCommand(String script, String jobId, String transcriptKey, String chunkKey, String bucket) {
         List<String> command = new ArrayList<>();
         command.add(pythonExecutable);
         command.add(script);
@@ -162,6 +281,10 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
         if (transcriptKey != null) {
             command.add("--transcript-key");
             command.add(transcriptKey);
+        }
+        if (chunkKey != null) {
+            command.add("--chunk-key");
+            command.add(chunkKey);
         }
         command.add("--minio-url");
         command.add(minioUrl);
@@ -175,7 +298,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
     }
 
     private List<String> createTranslationCommand(String script, String jobId, String bucket) {
-        List<String> command = createBaseCommand(script, jobId, null, bucket);
+        List<String> command = createBaseCommand(script, jobId, null, null, bucket);
         command.add("--ollama-host");
         command.add(ollamaHost);
         command.add("--ollama-model");

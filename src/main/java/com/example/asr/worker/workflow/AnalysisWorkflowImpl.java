@@ -5,13 +5,10 @@ import com.example.asr.worker.model.WorkflowJobStatus;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
 import io.temporal.spring.boot.WorkflowImpl;
-import io.temporal.workflow.Async;
-import io.temporal.workflow.Promise;
 import io.temporal.workflow.Workflow;
 import org.slf4j.Logger;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 
 @WorkflowImpl(workers = { "workflowWorker" })
@@ -50,25 +47,40 @@ public class AnalysisWorkflowImpl implements AnalysisWorkflow {
             String refinedKey = analysisActivities.refineSpeakers(jobId, transcriptKey, bucket);
             this.transcriptKey = refinedKey;
 
-            // 2. Topic extraction
+            // 2. Chunk transcript
+            currentStep = "CHUNKING_TRANSCRIPT";
+            progressPercent = 25;
+            List<String> chunkKeys = analysisActivities.chunkTranscript(jobId, refinedKey, bucket);
+
+            // 3. Topics — per chunk, then merge + translate
             currentStep = "TOPIC_ANALYSIS";
             progressPercent = 35;
-            analysisActivities.extractTopics(jobId, refinedKey, bucket);
+            for (String chunkKey : chunkKeys) {
+                analysisActivities.extractTopicsChunk(jobId, chunkKey, bucket);
+            }
+            analysisActivities.mergeTopics(jobId, bucket);
             analysisActivities.translateTopicsToEnglish(jobId, bucket);
 
-            // 3. Summarize
+            // 4. Summary — per chunk, then merge + translate
             currentStep = "SUMMARIZING";
             progressPercent = 55;
-            analysisActivities.summarizeMalay(jobId, refinedKey, bucket);
-            progressPercent = 60;
+            for (String chunkKey : chunkKeys) {
+                analysisActivities.summarizeChunk(jobId, chunkKey, bucket);
+            }
+            analysisActivities.mergeSummaries(jobId, bucket);
+            analysisActivities.finalizeSummary(jobId, bucket);
             analysisActivities.translateSummariesToEnglish(jobId, bucket);
 
-            // 3. Thematic Analysis
+            // 5. Thematic — per chunk, then merge + translate
             currentStep = "THEMATIC_ANALYSIS";
             progressPercent = 80;
-            analysisActivities.analyzeThemesMalay(jobId, refinedKey, bucket);
-            progressPercent = 95;
+            for (String chunkKey : chunkKeys) {
+                analysisActivities.analyzeThemesChunk(jobId, chunkKey, bucket);
+            }
+            analysisActivities.mergeThemes(jobId, bucket);
             analysisActivities.translateThemesToEnglish(jobId, bucket);
+
+            progressPercent = 100;
 
             status = "COMPLETED";
             currentStep = "DONE";

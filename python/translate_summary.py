@@ -4,6 +4,31 @@ import io
 import requests
 from minio import Minio
 
+
+def translate_text(text, target_lang, ollama_url, model):
+    """Translate a single Malay text to English via Ollama."""
+    if not text or text.strip() == "":
+        return ""
+    prompt = f"""Role: Professional Translator (Malay to English)
+Task: Translate the following Malay text into clear, professional English.
+Output ONLY the translated text, no explanations, no JSON formatting.
+
+Malay: {text}
+English:"""
+
+    try:
+        res = requests.post(ollama_url, json={
+            "model": model,
+            "prompt": prompt,
+            "stream": False,
+            "options": {"temperature": 0.1, "num_predict": 4096}
+        }, timeout=1800)
+        res.raise_for_status()
+        return res.json().get("response", text).strip()
+    except Exception:
+        return text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--job-id", required=True)
@@ -36,44 +61,17 @@ def main():
         print(summary_key)
         return
 
-    # 2. Translate Malay Summary to English
-    prompt = f"""
-    Role: Professional Translator (Malay to English)
-    Task: Translate the following Malay summary into clear, professional English.
-    
-    Requirements:
-    1. Maintain exact meaning.
-    2. Output MUST be in valid JSON format with the key "summaryEnglish".
-    3. Do NOT include any Malay words in the translation.
-    
-    Malay Text:
-    {summary_ms}
-    """
-
     ollama_url = f"{args.ollama_host.rstrip('/')}/api/generate"
-    payload = {
-        "model": args.ollama_model,
-        "prompt": prompt,
-        "stream": False,
-        "format": "json",
-        "options": {
-            "temperature": 0.1,
-            "num_predict": 1024
-        }
-    }
 
-    try:
-        res = requests.post(ollama_url, json=payload, timeout=1800)
-        res.raise_for_status()
-        translated_text = json.loads(res.json().get("response", "{}")).get("summaryEnglish", "Failed to translate.")
-        summary_data["summaryEnglish"] = translated_text
-    except Exception as e:
-        summary_data["summaryEnglish"] = f"Translation Error: {str(e)}"
+    # 2. Translate
+    translated = translate_text(summary_ms, "English", ollama_url, args.ollama_model)
+    summary_data["summaryEnglish"] = translated
 
     # 3. Save updated summarize.json
     updated_json = json.dumps(summary_data, indent=2).encode("utf-8")
     client.put_object(args.minio_bucket, summary_key, io.BytesIO(updated_json), len(updated_json), content_type="application/json")
     print(summary_key)
+
 
 if __name__ == "__main__":
     main()
