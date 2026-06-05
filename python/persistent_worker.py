@@ -235,35 +235,22 @@ def process_task(task):
             segments, info = whisper_model.transcribe(
                 audio_path,
                 beam_size=5,
+                best_of=5,
                 language="ms",
-                # Temperature fallback: try cold first, then warm up to break
-                # repetition loops that Whisper falls into on uncertain audio.
-                temperature=[0.0, 0.2, 0.4, 0.6, 0.8, 1.0],
+                temperature=[0.0, 0.2],
                 vad_filter=True,
                 vad_parameters=dict(
-                    min_silence_duration_ms=500,
-                    threshold=0.3,
-                    speech_pad_ms=200,
+                    min_silence_duration_ms=1000,
+                    threshold=0.25,
+                    speech_pad_ms=400,
                 ),
                 condition_on_previous_text=False,
                 initial_prompt=(
                     "Ini adalah perbualan Malaysia. Contoh ayat: "
-                    "Assalamualaikum warahmatullahi wabarakatuh. "
-                    "Bismillahirrahmanirrahim, Alhamdulillah kita dapat berkumpul. "
-                    "Subhanallah, MasyaAllah, tabarakallah. "
-                    "﷽, bismillah, assalamualaikum. "
-                    "Wassalamualaikum warahmatullahi wabarakatuh. "
-                    "Ya Allah, Ya Rabbi, kau ampunilah dosa kami. "
-                    "Al-Fatihah, Alhamdulillahirrahmanirrahim. "
-                    "InsyaAllah, kita akan berjumpa lagi. "
-                    "Jazakallah khair, terima kasih. "
-                    "Astaghfirullah, nauzubillah. "
-                    "Innalillahi wainna ilaihi rajiun. "
-                    "Allahu akbar, Allahu akbar, Allahu akbar. "
-                    "This is a Malaysian conversation, it might contain Manglish "
-                    "like 'boleh', 'tak', 'okay', 'can', 'lah' and also Arabic "
-                    "words like السلام عليكم, بسم الله, الحمد لله, "
-                    "إن شاء الله, سبحان الله, ما شاء الله, أستغفر الله."
+                    "Perbualan menggunakan dialek tempatan, bahasa pasar, dan istilah warisan Melayu asli. "
+                    "Contoh perkataan: sireh tepak, hantaran, adat resam, orang Melayu, zaman dulu, "
+                    "tak, nak, lah, ke, betul, okay, can. "
+                    "Mengandungi ungkapan dari bahasa Arab seperti: Assalamualaikum, Alhamdulillah, InsyaAllah."
                 ),
             )
         except Exception as e:
