@@ -168,13 +168,22 @@ def deduplicate_repetitions(text, max_repeat=3):
       "takut, takut, takut, takut"  -> "takut"
       "Puan Puan Puan Puan"         -> "Puan"
       "warahmatullahi warahmatullahi warahmatullahi" -> "warahmatullahi"
+      "Laki-laki-laki-laki-laki..." -> "Laki-laki"  (hyphenated reduplication)
     """
     import re
 
     # Tokenize: split on whitespace, keep punctuation attached to tokens
     tokens = text.split()
     if len(tokens) < max_repeat + 1:
-        return text
+        # Still run Phase 0 for internal hyphenated repetition in short texts
+        tokens = [_collapse_hyphenated(t) for t in tokens]
+        return " ".join(tokens)
+
+    # Phase 0: Collapse hyphenated repetition within a single token.
+    # Malay uses hyphenated reduplication (e.g. "laki-laki", "kupu-kupu").
+    # The model sometimes stutters: "Laki-laki-laki-laki-laki..." — a single
+    # hyphen-combined token repeated many times.
+    tokens = [_collapse_hyphenated(t) for t in tokens]
 
     # Phase 1: Collapse consecutive identical single tokens
     collapsed = []
@@ -221,6 +230,39 @@ def deduplicate_repetitions(text, max_repeat=3):
     # Clean extra spaces around punctuation that might result from collapsing
     result = re.sub(r'\s+([,.;!?])', r'\1', result)
     return result
+
+
+def _collapse_hyphenated(token):
+    """
+    Collapse a single token containing repeated hyphenated parts.
+
+    Malay uses hyphenated reduplication (e.g. "laki-laki", "kupu-kupu",
+    "jalan-jalan"), but never more than 2 parts.  When the ASR model
+    hallucinates it can produce long chains like
+    "Laki-laki-laki-laki-laki-laki." — detect this and collapse to
+    the valid 2-part form.
+    """
+    # Strip trailing punctuation for analysis
+    stripped = token.rstrip(",.;!?:")
+    parts = stripped.split('-')
+    if len(parts) < 4:
+        return token  # under the threshold for hallucination
+
+    # Normalise all parts for comparison
+    norm = [p.lower() for p in parts]
+    if len(set(norm)) == 1:
+        # All parts are the same — collapse to max 2
+        collapsed = '-'.join([parts[0]] * min(len(parts), 2))
+    elif len(set(norm)) == 2 and norm[0] == norm[1] and norm[1] != norm[2]:
+        # Alternating two-part pattern "x-y-x-y-x-y" — collapse to "x-y"
+        # e.g. "pergi-balik-pergi-balik-pergi-balik" -> "pergi-balik"
+        collapsed = '-'.join([parts[0], parts[1]])
+    else:
+        return token
+
+    # Re-append any trailing punctuation that was stripped
+    punctuation = token[len(stripped):]
+    return collapsed + punctuation
 
 
 def process_task(task):
