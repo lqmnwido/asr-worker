@@ -24,8 +24,9 @@ COPY --from=java-builder /app/target/*.jar app.jar
 COPY python ./python
 COPY diagnose_transcription.py .
 
-RUN python3 -m venv python/venv
-RUN python/venv/bin/pip install --no-cache-dir -r python/requirements.txt
+RUN python3 -m venv python/venv && \
+    python/venv/bin/pip install --no-cache-dir --upgrade pip && \
+    python/venv/bin/pip install --no-cache-dir -r python/requirements.txt
 
 RUN mkdir -p /tmp/temporal-asr-poc
 
