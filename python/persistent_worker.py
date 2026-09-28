@@ -278,7 +278,7 @@ def process_task(task):
                 audio_path,
                 beam_size=5,
                 best_of=5,
-                language="ms",
+                language="None",
                 temperature=[0.0, 0.2],
                 vad_filter=True,
                 vad_parameters=dict(
