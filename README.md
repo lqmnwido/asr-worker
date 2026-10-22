@@ -8,6 +8,228 @@ token. The example includes the ASR model, language, diarization, audio cleanup
 and optional proofreading settings. `TRANSCRIPTION.md` is kept as local notes
 and excluded from Git.
 
+## Operating system tutorials
+
+Choose the instructions for your host, then follow the shared `.env` setup below.
+The current implementation uses Bash scripts and `bin/python` environment paths.
+Windows setup therefore runs inside WSL2; native PowerShell execution of the
+worker is not covered. These tutorials do not establish that every OS/CPU
+combination has been tested.
+
+The speaker dependency architecture distinction follows the
+[PyTorch 2.8 wheel listings](https://download.pytorch.org/whl/cpu/torch/), which
+provide macOS ARM64 wheels for that release. Homebrew package names are listed
+in its [Python 3.12](https://formulae.brew.sh/formula/python@3.12),
+[Java 21](https://formulae.brew.sh/formula/openjdk@21) and
+[FFmpeg](https://formulae.brew.sh/formula/ffmpeg) documentation.
+
+| Host | Installation route | GPU behavior |
+| --- | --- | --- |
+| Ubuntu 24.04 / compatible Linux | Native Linux tutorial | CPU initially; NVIDIA CUDA requires compatible drivers and packages. |
+| Windows 10/11 with WSL2 support | Ubuntu 24.04 under WSL2 | CPU initially; CUDA must work inside WSL and both Python environments. |
+| macOS on Apple Silicon | Homebrew and native CPU environments, or Linux container | This worker selects CPU on Mac; Apple MPS is not selected by its ASR code. |
+| macOS on Intel | Linux x86-64 container or Ubuntu VM | Use CPU; the pinned speaker runtime has no PyTorch 2.8 macOS Intel wheel. |
+| Other Linux distributions | Install equivalent dependencies or use the Linux container route | Package names and Python availability vary. |
+
+### Linux: Ubuntu 24.04 and compatible systems
+
+Ubuntu 24.04 provides Python 3.12. Run in Bash:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y git openjdk-21-jdk maven ffmpeg python3.12 python3.12-venv libsndfile1
+git clone https://kai.2enapps.my/d-reams/demo/temporal-worker.git
+cd temporal-worker
+git switch develop/workerV1.2.0
+java -version
+mvn -version
+python3.12 --version
+ffmpeg -version
+ffprobe -version
+```
+
+If already cloned, enter that checkout instead. Repository access requires your
+organization's Git permissions. On Pop!_OS or another Ubuntu release, check
+`python3.12 --version` first: these exact package commands assume the packages
+exist in that release's repositories. Otherwise use an installed Python 3.12
+interpreter or the container route. Do not replace the OS-managed Python.
+
+Continue with **Setup and loading `.env`**. The example `/usr/bin/ffmpeg` and
+`/usr/bin/ffprobe` paths normally match this package installation; verify with
+`command -v ffmpeg` and `command -v ffprobe`.
+
+### Windows: Ubuntu under WSL2
+
+Open PowerShell **as Administrator** and install Ubuntu:
+
+```powershell
+wsl --install -d Ubuntu-24.04
+```
+
+Restart Windows if requested, open Ubuntu and create its Linux user account.
+Check the distribution from PowerShell:
+
+```powershell
+wsl --list --verbose
+```
+
+It should show version `2`. If needed, convert the installed distribution using
+its exact listed name:
+
+```powershell
+wsl --set-version Ubuntu-24.04 2
+```
+
+Follow Microsoft's [WSL installation guide](https://learn.microsoft.com/windows/wsl/install)
+if the command is unavailable or the host needs additional Windows features.
+Inside the **Ubuntu terminal**, run the Linux tutorial above, then the shared
+setup. Store the checkout and work directory inside the Linux filesystem, such
+as `~/Projects/temporal-worker` and `/tmp/temporal-asr-poc`.
+
+Use Linux paths in `.env`, including `python/venv/bin/python`; do not use
+`C:\\...`, Windows `Scripts/python.exe`, or Windows FFmpeg executable paths.
+All `source .env`, pip, setup-script and Maven commands below run in Ubuntu,
+not PowerShell or Command Prompt. Git Bash alone does not provide this runtime.
+
+Prefer running the dependent services in the same WSL environment or on reachable
+network hosts. When a service runs on Windows, verify its host address and port
+from WSL; do not assume WSL's `127.0.0.1` reaches it in every network mode. For
+NVIDIA support, follow [NVIDIA's CUDA on WSL guide](https://docs.nvidia.com/cuda/wsl-user-guide/index.html)
+and then verify CUDA from the selected Python environments. CPU setup works
+without configuring CUDA.
+
+### macOS: Apple Silicon native CPU setup
+
+Install [Homebrew](https://brew.sh/) first using its official instructions, then
+run in Terminal:
+
+```bash
+brew install git openjdk@21 maven ffmpeg python@3.12 libsndfile
+export JAVA_HOME="$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home"
+export PATH="$JAVA_HOME/bin:$(brew --prefix python@3.12)/bin:$PATH"
+git clone https://kai.2enapps.my/d-reams/demo/temporal-worker.git
+cd temporal-worker
+git switch develop/workerV1.2.0
+mvn -version
+python3.12 --version
+```
+
+`mvn -version` should report Java 21. Set those exports in each new terminal or
+your shell startup file. The Homebrew prefix varies by architecture, so use
+`brew --prefix` and `command -v` rather than copying `/opt/homebrew` blindly.
+
+Create the main environment using the shared setup commands below. For the
+speaker environment, use the native macOS packages from PyPI:
+
+```bash
+python3.12 -m venv python/diarization-venv
+python/diarization-venv/bin/python -m pip install --upgrade pip
+python/diarization-venv/bin/python -m pip install -r python/requirements-diarization.txt
+python/diarization-venv/bin/python -m pip check
+python/diarization-venv/bin/python -c 'from pyannote.audio import Pipeline; print("Speaker imports OK")'
+```
+
+These commands replace `bash python/setup_diarization.sh` for this native Mac
+tutorial. Before starting the worker, edit these values in `.env`:
+
+```dotenv
+PYTHON_EXECUTABLE=python/venv/bin/python
+DIARIZATION_PYTHON=python/diarization-venv/bin/python
+DIARIZATION_DEVICE=cpu
+ASR_WORK_DIR=/tmp/temporal-asr-poc
+```
+
+Set `FFMPEG_PATH` and `FFPROBE_PATH` to the actual paths printed by:
+
+```bash
+command -v ffmpeg
+command -v ffprobe
+```
+
+The Linux defaults `/usr/bin/ffmpeg` and `/usr/bin/ffprobe` generally do not match
+Homebrew's installation. Do not set `DIARIZATION_DEVICE=cuda` or `mps` expecting
+this tutorial to enable Apple GPU acceleration. Native Mac execution and its
+package combination have not been tested in this workspace; run the import and
+short-recording checks before a long job. Use the container route if native
+dependency installation fails. On Intel Macs, use a Linux container or Ubuntu
+VM rather than weakening the pinned speaker dependencies.
+
+### Linux container: Windows, macOS or Linux hosts
+
+Install [Docker Desktop](https://docs.docker.com/desktop/) on Windows/macOS, or
+[Docker Engine](https://docs.docker.com/engine/install/) on Linux. Windows must
+use Linux containers. The commands below run in Bash/WSL or macOS Terminal.
+
+From the repository root:
+
+```bash
+docker build --platform linux/amd64 -f dockerfile -t temporal-worker:local .
+cp -n .env.example .env.container
+```
+
+Edit `.env.container` separately from a host/native `.env`. Docker's env-file
+syntax is plain `KEY=value`: do not add `export` or wrap values in shell quotes,
+which Docker would retain as literal characters. Set real credentials and token,
+then use these **container** paths and reachable service addresses:
+
+```dotenv
+SERVER_PORT=8082
+PYTHON_EXECUTABLE=/app/python/venv/bin/python
+DIARIZATION_PYTHON=/app/python/diarization-venv/bin/python
+FFMPEG_PATH=/usr/bin/ffmpeg
+FFPROBE_PATH=/usr/bin/ffprobe
+ASR_WORK_DIR=/tmp/temporal-asr-poc
+DIARIZATION_DEVICE=cpu
+TEMPORAL_TARGET=host.docker.internal:7233
+MINIO_URL=http://host.docker.internal:9000
+OLLAMA_HOST=http://host.docker.internal:11434
+```
+
+Those addresses assume services are on the Docker host and exposed to the
+container. For services in another container, use their Docker network DNS names
+on a shared network; for remote services, use their actual network addresses.
+Services bound only to host loopback may need network configuration before a
+container can connect. `127.0.0.1` inside this worker container is the worker
+container itself.
+
+```bash
+docker run --name temporal-worker --platform linux/amd64 \
+  --add-host=host.docker.internal:host-gateway \
+  --env-file .env.container \
+  -p 8082:8082 \
+  -v temporal-worker-audio:/tmp/temporal-asr-poc \
+  -v temporal-worker-models:/root/.cache \
+  temporal-worker:local
+```
+
+The Dockerfile installs its own Java/Python/FFmpeg dependencies and both Python
+environments. Named volumes keep audio work files and cached model downloads
+between container replacements. The `linux/amd64` target is a common Linux
+runtime for this tutorial; on Apple Silicon it uses emulation and can be slow.
+This CPU tutorial does not configure NVIDIA container access. It does not start
+Temporal, MinIO or Ollama, and the image build/container startup has not been
+verified on every host OS.
+
+To inspect or stop that container from another terminal:
+
+```bash
+docker logs -f temporal-worker
+docker stop temporal-worker
+```
+
+For a Windows PowerShell host terminal, use the same Docker arguments on a
+**single line**; Bash backslash line continuations do not work in PowerShell.
+See [Docker's container run documentation](https://docs.docker.com/engine/containers/run/)
+for platform-specific invocation details. `.env.container` is ignored by Git.
+
+### What has been verified
+
+Source checks, Python tests, Java tests and short audio processing were run in the
+current Linux workspace. Windows/WSL, macOS and Docker sections are installation
+tutorials based on the code and upstream documentation, not completed runtime
+certifications. Validate imports, tool paths, service connections and a short
+recording on the destination host before relying on it for long meetings.
+
 ## Setup and loading `.env`
 
 Run from the repository root. Use Java 21, Maven, FFmpeg/FFprobe and Python 3.12
@@ -31,6 +253,10 @@ python3.12 -m venv python/venv
 python/venv/bin/python -m pip install -r python/requirements.txt
 bash python/setup_diarization.sh
 ```
+
+On native macOS, substitute the manual speaker-environment commands in its
+tutorial for the final command above. For the container route, the Dockerfile
+performs these installation steps; skip host environment creation.
 
 The speaker installer defaults to CPU PyTorch. Keep these two environments
 separate: the speaker runtime uses NumPy 2 and newer PyTorch, while the main ASR
