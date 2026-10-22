@@ -118,19 +118,15 @@ python3.12 --version
 your shell startup file. The Homebrew prefix varies by architecture, so use
 `brew --prefix` and `command -v` rather than copying `/opt/homebrew` blindly.
 
-Create the main environment using the shared setup commands below. For the
-speaker environment, use the native macOS packages from PyPI:
+Install both native CPU environments using the installer in `install/`:
 
 ```bash
-python3.12 -m venv python/diarization-venv
-python/diarization-venv/bin/python -m pip install --upgrade pip
-python/diarization-venv/bin/python -m pip install -r python/requirements-diarization.txt
-python/diarization-venv/bin/python -m pip check
-python/diarization-venv/bin/python -c 'from pyannote.audio import Pipeline; print("Speaker imports OK")'
+bash install/setup_cpu.sh --dry-run
+bash install/setup_cpu.sh
 ```
 
-These commands replace `bash python/setup_diarization.sh` for this native Mac
-tutorial. Before starting the worker, edit these values in `.env`:
+The installer selects native macOS wheels and checks both environments. Before
+starting the worker, edit these values in `.env`:
 
 ```dotenv
 PYTHON_EXECUTABLE=python/venv/bin/python
@@ -246,21 +242,50 @@ For an existing installation, merge the settings below into your existing
 `.env`; do not replace working service addresses or credentials with example
 values. `.env` is ignored by Git. `.env.example` contains placeholders only.
 
-Set up the main ASR environment and the separate speaker environment:
+The [install guide](install/README.md) covers CPU/GPU selection, PowerShell/WSL
+wrappers and requirements-only installation. Preview and install both isolated
+environments using **one** mode:
 
 ```bash
-python3.12 -m venv python/venv
-python/venv/bin/python -m pip install -r python/requirements.txt
-bash python/setup_diarization.sh
+bash install/setup_cpu.sh --dry-run
+bash install/setup_cpu.sh
 ```
 
-On native macOS, substitute the manual speaker-environment commands in its
-tutorial for the final command above. For the container route, the Dockerfile
-performs these installation steps; skip host environment creation.
+For NVIDIA Linux/WSL2 GPU setup instead:
+
+```bash
+bash install/setup_gpu.sh --dry-run
+bash install/setup_gpu.sh
+```
+
+The GPU installer checks the driver and GPU before selecting CUDA 12.6, 12.8 or
+12.9 requirements. It does not install the system driver or edit `.env`. It
+prints the required runtime paths and device value after setup. On macOS use
+the CPU installer. For the container route, the Dockerfile runs CPU setup;
+skip host environment creation.
 
 The speaker installer defaults to CPU PyTorch. Keep these two environments
 separate: the speaker runtime uses NumPy 2 and newer PyTorch, while the main ASR
 requirements use NumPy below 2. First use may download model weights.
+
+Installer entry points and dependency lists are grouped under `install/`:
+
+| File | Use |
+| --- | --- |
+| `install/setup_cpu.sh` | Linux/WSL2 and Apple Silicon macOS CPU setup. |
+| `install/setup_gpu.sh` | NVIDIA Linux/WSL2 setup with driver/GPU detection and compatible CUDA selection. |
+| `install/setup_cpu.ps1`, `install/setup_gpu.ps1` | Windows PowerShell wrappers that run setup inside an existing WSL2 Ubuntu distribution. |
+| `install/requirements.txt` | Shared ASR application dependencies. |
+| `install/requirements-diarization.txt` | Shared speaker application dependencies. |
+| `install/requirements-pytorch-*` | Explicit CPU or CUDA PyTorch/TorchAudio/TorchVision profiles. |
+| `install/requirements-diarization-pytorch-*` | Corresponding speaker profiles, including TorchCodec. |
+
+Use `--component asr` or `--component diarization` to update just one environment.
+The GPU dry-run reports the detected hardware and requirements before installing.
+It selects among CUDA 12.6, 12.8 and 12.9, not the newest arbitrary CUDA release.
+If hardware or driver checks fail, it stops rather than silently installing CPU
+packages. Existing NVIDIA drivers are never changed. See the
+[install guide](install/README.md) for selection limits and manual pip commands.
 
 Spring Boot does not automatically load this repository's `.env`. The persistent
 Python worker does, but Java also needs the service addresses, tool paths and
@@ -280,6 +305,46 @@ environment variable takes precedence over Python's `.env` loading. Stop the
 worker, reload the edited file and restart it after changing settings. For
 containers or service managers, pass these variables through their environment
 configuration instead; `127.0.0.1` then refers to that container or host.
+
+## Model downloads, cache and Hugging Face token
+
+The setup installers download **Python packages**, not pyannote or Whisper model
+weights. Their import checks do not call the model-loading pipeline. The main
+Whisper model loads when the worker starts; Community-1 loads when speaker
+preparation runs. Missing model files are downloaded at those stages.
+
+Before the first Community-1 download, accept its access conditions and set your
+own `HF_TOKEN` in `.env`. Package installation does not require that token.
+
+Hugging Face normally stores downloaded files under the runtime user's home:
+
+```text
+~/.cache/huggingface/hub/
+  models--pyannote--speaker-diarization-community-1/
+  ...other model repositories and dependencies...
+```
+
+This is persistent storage on disk, not temporary RAM. Reusing the downloaded
+weights avoids downloading them on every job. Multiple Python environments
+running as the same user can share it. Removing a virtual environment normally
+does not remove this cache. `HF_HOME` or `HF_HUB_CACHE` can override its location;
+changing the path does not move existing downloads automatically.
+
+The token is for authenticated downloads, not the actual inference computation.
+Remove it only after confirming all required models load and a short job works
+offline in the same runtime. A model may reference other cached files, and an
+online model-ID lookup can still contact the Hub. The
+[offline check in the install guide](install/README.md#hugging-face-token-and-model-downloads)
+disables Hub downloads and implicit saved tokens while checking local loading.
+Use `HF_HUB_OFFLINE=1` for a tested cache-only deployment, or configure a complete
+tested local directory with `DIARIZATION_MODEL`. Clear any already-exported
+token and restart the worker after removing it from `.env`.
+
+A new user/container, another machine, a changed model or a cleared cache may
+need authenticated downloads again. The Docker tutorial mounts
+`temporal-worker-models` at `/root/.cache` to preserve its model cache. Audio
+working files under `ASR_WORK_DIR` and installed packages in the two virtual
+environments are separate disk usage from the model cache.
 
 ## Required `.env` edits
 
@@ -392,20 +457,20 @@ MAX_SPEAKERS=
 | `MIN_SPEAKERS` | Used only by standalone full-recording diarization; ignored in windowed mode. |
 | `MAX_SPEAKERS` | Optional upper bound per window. Leave empty unless the meeting provides a justified bound. |
 
-For a host with a compatible NVIDIA driver, the setup script accepts a PyTorch
-wheel index. For example, the following selects its CUDA 12.6 packages:
+For a host with a compatible NVIDIA driver, the GPU installer selects a matching
+PyTorch profile. To update only the speaker environment:
 
 ```bash
-DIARIZATION_TORCH_INDEX=https://download.pytorch.org/whl/cu126 bash python/setup_diarization.sh
+bash install/setup_gpu.sh --component diarization
 python/diarization-venv/bin/python -c 'import torch; print("CUDA available:", torch.cuda.is_available())'
 ```
 
 After that check reports `True`, change `.env` to `DIARIZATION_DEVICE=cuda` and
-restart the worker. Select a wheel index compatible with the actual deployment;
-changing the device alone cannot turn CPU-only PyTorch into a CUDA build.
-`DIARIZATION_TORCH_INDEX`, `DIARIZATION_SETUP_PYTHON` and `DIARIZATION_VENV_DIR`
-are setup-script inputs, not runtime device selectors. For nondefault environment
-directories, also update `DIARIZATION_PYTHON`.
+restart the worker. Changing the device alone cannot turn CPU-only PyTorch into
+a CUDA build. The new installers accept `SETUP_PYTHON`, `--asr-venv` and
+`--diarization-venv` for custom locations; update `.env` with the printed paths.
+The old `python/setup_diarization.sh` remains available for legacy deployment
+commands but is not required by the new setup.
 
 ## Automatic proofreading settings
 

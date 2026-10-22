@@ -35,16 +35,13 @@ public class PythonSidecarManager {
             String absPython = Path.of(pythonExecutable).toAbsolutePath().toString();
             logger.info("Starting Persistent Python Worker: {} using {}", fullPath, absPython);
 
-            ProcessBuilder pb = new ProcessBuilder(absPython, "-u", fullPath);
+            String launcher = Path.of("python/start_worker.py").toAbsolutePath().toString();
+            ProcessBuilder pb = new ProcessBuilder(absPython, "-u", launcher, fullPath);
             Map<String, String> env = pb.environment();
             env.putAll(System.getenv());
 
-            // Ensure NVIDIA libraries are found for CUDA 13 compatibility
-            String venvBase = Path.of("python/venv/lib/python3.12/site-packages").toAbsolutePath().toString();
-            String nvidiaCu13 = venvBase + "/nvidia/cu13/lib";
-            String nvidiaCudnn = venvBase + "/nvidia/cudnn/lib";
-            String currentLdPath = env.getOrDefault("LD_LIBRARY_PATH", "");
-            env.put("LD_LIBRARY_PATH", nvidiaCu13 + ":" + nvidiaCudnn + (currentLdPath.isEmpty() ? "" : ":" + currentLdPath));
+            // The launcher discovers CUDA libraries in the selected environment,
+            // independent of the Python minor version or CUDA wheel profile.
 
             pb.redirectError(ProcessBuilder.Redirect.INHERIT); 
 

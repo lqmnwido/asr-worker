@@ -1,0 +1,6 @@
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.8.0+cu128
+torchaudio==2.8.0+cu128
+nvidia-cublas-cu12
+nvidia-cudnn-cu12>=9,<10
+torchvision==0.23.0+cu128

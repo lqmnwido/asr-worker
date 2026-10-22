@@ -22,14 +22,11 @@ WORKDIR /app
 COPY --from=java-builder /app/target/*.jar app.jar
 
 COPY python ./python
+COPY install ./install
 COPY diagnose_transcription.py .
 
-RUN python3 -m venv python/venv && \
-    python/venv/bin/pip install --no-cache-dir --upgrade pip && \
-    python/venv/bin/pip install --no-cache-dir -r python/requirements.txt
-
-# Community-1 requires a separate NumPy 2 / newer PyTorch runtime.
-RUN bash python/setup_diarization.sh
+# Install explicit CPU wheels in both isolated runtimes; no CUDA payload by default.
+RUN SETUP_PYTHON=python3 bash install/setup_cpu.sh
 ENV DIARIZATION_PYTHON=/app/python/diarization-venv/bin/python
 ENV DIARIZATION_DEVICE=cpu
 ENV PYANNOTE_METRICS_ENABLED=0
