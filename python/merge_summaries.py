@@ -47,9 +47,13 @@ def main():
 
     # 2. Merge: concatenate summaries from each chunk
     summaries = []
+    claims = []
+    rejected_claims = 0
     for _, obj_name in chunk_files:
         response = client.get_object(args.minio_bucket, obj_name)
         chunk_data = json.loads(response.read().decode("utf-8"))
+        claims.extend(chunk_data.get("claims", []))
+        rejected_claims += chunk_data.get("rejectedClaimCount", 0)
         sm = chunk_data.get("summaryMalay", "")
         if sm and "Error" not in sm:
             summaries.append(sm)
@@ -61,6 +65,10 @@ def main():
         "summaryMalay": combined,
         "summaryEnglish": "Pending translation...",
         "model": "chunk-merged",
+        "status": "draft_needs_audio_review",
+        "claims": claims,
+        "rejectedClaimCount": rejected_claims,
+        "sourceAudioKey": f"normalized/{args.job_id}/audio.wav",
     }
     data = json.dumps(merged, indent=2, ensure_ascii=False).encode("utf-8")
     client.put_object(args.minio_bucket, summary_key, io.BytesIO(data), len(data), content_type="application/json")

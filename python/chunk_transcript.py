@@ -3,6 +3,8 @@ import json
 import io
 import math
 from minio import Minio
+from transcript_storage import load_transcript
+from transcript_acceptance import analysis_segments
 
 
 def main():
@@ -23,9 +25,8 @@ def main():
         secure=args.minio_url.startswith("https"),
     )
 
-    response = client.get_object(args.minio_bucket, args.transcript_key)
-    data = json.loads(response.read().decode("utf-8"))
-    segments = data.get("segments", [])
+    data = load_transcript(client, args.minio_bucket, args.transcript_key)
+    segments = analysis_segments(data.get("segments", []))
 
     if not segments:
         print(json.dumps([]))

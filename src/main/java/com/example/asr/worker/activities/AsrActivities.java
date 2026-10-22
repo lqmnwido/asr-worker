@@ -14,6 +14,9 @@ public interface AsrActivities {
     String transcribeChunk(ChunkInfo chunkInfo, String jobId, String bucket);
 
     @ActivityMethod
+    String transcribePreparedChunk(ChunkInfo chunkInfo, String jobId, String bucket, String timelineKey);
+
+    @ActivityMethod
     String transcribeChunkWithDiarization(ChunkInfo chunkInfo, String diarizationJson, String jobId, String bucket);
 
     @ActivityMethod

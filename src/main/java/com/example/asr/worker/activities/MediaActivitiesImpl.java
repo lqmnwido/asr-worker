@@ -27,6 +27,9 @@ public class MediaActivitiesImpl implements MediaActivities {
     private final MinioClient minioClient;
     private final String bucket;
     private final String ffmpegPath;
+    private final String audioFilter;
+    private final String pythonExecutable;
+    private final String enhanceScript;
     private final String ffprobePath;
     private final Path workingDir;
     private final int chunkSeconds;
@@ -36,13 +39,21 @@ public class MediaActivitiesImpl implements MediaActivities {
                                @Value("${app.tools.ffmpeg-path}") String ffmpegPath,
                                @Value("${app.tools.ffprobe-path}") String ffprobePath,
                                @Value("${app.tools.working-dir}") String workingDir,
-                               @Value("${app.tools.chunk-seconds:30}") int chunkSeconds) {
+                               @Value("${app.tools.chunk-seconds:30}") int chunkSeconds,
+                               @Value("${ASR_AUDIO_FILTER:auto}") String audioFilter,
+                               @Value("${app.tools.python-executable:python/venv/bin/python}") String pythonExecutable) {
         this.minioClient = minioClient;
         this.bucket = bucket;
         this.ffmpegPath = Path.of(ffmpegPath).toAbsolutePath().toString();
         this.ffprobePath = Path.of(ffprobePath).toAbsolutePath().toString();
         this.workingDir = Path.of(workingDir);
         this.chunkSeconds = chunkSeconds;
+        this.audioFilter = audioFilter;
+        this.pythonExecutable = Path.of(pythonExecutable).toAbsolutePath().toString();
+        this.enhanceScript = Path.of("python/enhance_audio.py").toAbsolutePath().toString();
+        if (chunkSeconds <= 2) {
+            throw new IllegalArgumentException("Audio chunks must exceed the two-second overlap");
+        }
     }
 
     @PostConstruct
@@ -66,19 +77,20 @@ public class MediaActivitiesImpl implements MediaActivities {
 
             Path normalizedFile = jobDir.resolve("audio-normalized.wav");
             runCommand(List.of(
-                    ffmpegPath,
-                    "-y",
-                    "-i", inputFile.toString(),
-                    "-vn",
-                    "-af", "compand,speechnorm=p=0.9", // Faster normalization + speech enhancement
-                    "-ac", "1",
-                    "-ar", "16000",
-                    "-c:a", "pcm_s16le",
-                    normalizedFile.toString()
+                    pythonExecutable, enhanceScript,
+                    "--input", inputFile.toAbsolutePath().toString(),
+                    "--output-dir", jobDir.toAbsolutePath().toString(),
+                    "--ffmpeg", ffmpegPath,
+                    "--ffprobe", ffprobePath,
+                    "--audio-filter", audioFilter
             ), jobDir);
 
             String normalizedKey = "normalized/%s/audio.wav".formatted(jobId);
             uploadObject(normalizedKey, normalizedFile, "audio/wav", bucket);
+            uploadObject("normalized/%s/audio-enhanced.m4a".formatted(jobId),
+                    jobDir.resolve("audio-enhanced.m4a"), "audio/mp4", bucket);
+            uploadObject("normalized/%s/audio-enhancement.json".formatted(jobId),
+                    jobDir.resolve("audio-enhancement.json"), "application/json", bucket);
             return normalizedKey;
         } catch (Exception e) {
             throw new RuntimeException("Failed to validate and normalize media", e);

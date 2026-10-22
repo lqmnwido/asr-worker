@@ -72,6 +72,8 @@ public class PythonSidecarManager {
             }
         } catch (Exception e) {
             logger.error("Critical: Failed to initialize Python Sidecar! {}", e.getMessage());
+            cleanup();
+            throw new IllegalStateException("Python transcription worker failed to initialize", e);
         }
     }
 

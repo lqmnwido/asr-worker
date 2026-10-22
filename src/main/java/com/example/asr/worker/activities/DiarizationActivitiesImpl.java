@@ -62,6 +62,33 @@ public class DiarizationActivitiesImpl implements DiarizationActivities {
     }
 
     @Override
+    public String prepareRecording(String normalizedKey, String jobId, String bucket) {
+        try {
+            Path jobDir = workingDir.resolve(jobId);
+            Files.createDirectories(jobDir);
+            Path recording = jobDir.resolve("diarization-recording.wav");
+            downloadObject(normalizedKey, recording, bucket);
+            Map<String, Object> task = new HashMap<>();
+            task.put("action", "prepare_recording");
+            task.put("audio_path", recording.toAbsolutePath().toString());
+            task.put("job_id", jobId);
+            task.put("minio_url", minioUrl);
+            task.put("minio_access_key", minioAccessKey);
+            task.put("minio_secret_key", minioSecretKey);
+            task.put("minio_bucket", bucket);
+            JsonNode response = sidecarManager.sendTask(task);
+            if (response == null || !"success".equals(response.path("status").asText())
+                    || !response.hasNonNull("key")) {
+                throw new IllegalStateException("Recording diarization failed: "
+                        + (response == null ? "no response" : response.path("message").asText()));
+            }
+            return response.get("key").asText();
+        } catch (Exception e) {
+            throw new RuntimeException("Failed to prepare recording " + jobId, e);
+        }
+    }
+
+    @Override
     public String diarizeChunk(ChunkInfo chunkInfo, String segmentsJson, String jobId, String bucket) {
         try {
             Path jobDir = workingDir.resolve(jobId);

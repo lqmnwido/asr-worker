@@ -4,6 +4,8 @@ import os
 import io
 import requests
 from minio import Minio
+from transcript_storage import load_transcript
+from transcript_acceptance import analysis_segments
 
 
 def main():
@@ -30,21 +32,22 @@ def main():
     is_chunk_mode = bool(args.chunk_key)
     transcript_key = args.chunk_key if is_chunk_mode else args.transcript_key
 
-    response = client.get_object(args.minio_bucket, transcript_key)
-    transcript_data = json.loads(response.read().decode("utf-8"))
+    transcript_data = load_transcript(client, args.minio_bucket, transcript_key)
 
     if is_chunk_mode:
-        segments = transcript_data.get("segments", [])
+        segments = analysis_segments(transcript_data.get("segments", []))
         chunk_index = transcript_data.get("chunkIndex", 1)
         total_chunks = transcript_data.get("totalChunks", 1)
         full_text = "\n".join(
             f"{s.get('speaker', 'Speaker')}: {s.get('text', '')}" for s in segments
         )
     else:
-        segments = transcript_data.get("segments", [])
+        segments = analysis_segments(transcript_data.get("segments", []))
         chunk_index = None
         total_chunks = None
-        full_text = transcript_data.get("text", "").strip()
+        full_text = "\n".join(
+            f"{s.get('speaker', 'Speaker')}: {s.get('text', '')}" for s in segments
+        )
 
     if not full_text:
         themes = []

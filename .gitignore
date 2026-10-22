@@ -1,0 +1,7 @@
+/python/diarization-venv/
+/python/venv/
+__pycache__/
+*.pyc
+/target/
+/.env
+/TRANSCRIPTION.md

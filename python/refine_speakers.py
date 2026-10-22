@@ -5,6 +5,7 @@ import argparse
 import numpy as np
 from minio import Minio
 import io
+from transcript_acceptance import apply_acceptance
 
 def format_timestamp(seconds):
     td = float(seconds)
@@ -34,94 +35,85 @@ def main():
     # 1. Download
     response = client.get_object(args.minio_bucket, args.transcript_key)
     data = json.loads(response.read().decode("utf-8"))
-    segments = data.get("segments", [])
+    segments = [apply_acceptance(segment) for segment in data.get("segments", [])]
 
     if not segments:
         print(args.transcript_key)
         return
 
-    # 2. Extract and Normalize
-    valid_indices = []
-    embeddings = []
-    for i, seg in enumerate(segments):
-        emb = seg.get("embedding")
-        if emb and isinstance(emb, list) and len(emb) == 192:
-            e = np.array(emb)
-            e = e / (np.linalg.norm(e) + 1e-6)
-            embeddings.append(e)
-            valid_indices.append(i)
+    prepared = all(s.get("diarization_backend") == "pyannote-community-1" for s in segments)
+    if not prepared:
+        # 2. Extract and Normalize
+        valid_indices = []
+        embeddings = []
+        for i, seg in enumerate(segments):
+            emb = seg.get("embedding")
+            if emb and isinstance(emb, list) and len(emb) == 192:
+                e = np.array(emb)
+                e = e / (np.linalg.norm(e) + 1e-6)
+                embeddings.append(e)
+                valid_indices.append(i)
 
-    if len(embeddings) < 2:
-        for seg in segments: seg["speaker"] = "Speaker_1"
-    else:
-        embeddings = np.array(embeddings)
-        from sklearn.cluster import AgglomerativeClustering
-        from sklearn.metrics.pairwise import cosine_similarity
-        
-        # 3. Initial Clustering (Stable Base)
-        # Threshold 0.6 is more "mergy" for ECAPA, helping group the same voice
-        clusterer = AgglomerativeClustering(
-            n_clusters=None, 
-            distance_threshold=0.6, 
-            metric='cosine', 
-            linkage='average'
-        )
-        labels = clusterer.fit_predict(embeddings)
-        
-        # 4. SOTA Refinement: Centroid Re-assignment
-        # This fixes "flickering" and drift in short segments
-        centroids = {}
-        for idx, label in enumerate(labels):
-            if label not in centroids: centroids[label] = []
-            centroids[label].append(embeddings[idx])
-            
-        for label in centroids:
-            centroids[label] = np.mean(centroids[label], axis=0)
-            centroids[label] /= (np.linalg.norm(centroids[label]) + 1e-6)
-            
-        # Re-assign based on nearest centroid
-        refined_labels = []
-        centroid_keys = list(centroids.keys())
-        centroid_matrix = np.array([centroids[k] for k in centroid_keys])
-        
-        similarities = cosine_similarity(embeddings, centroid_matrix)
-        refined_labels = [centroid_keys[i] for i in np.argmax(similarities, axis=1)]
+        if len(embeddings) < 2:
+            # No evidence that all turns belong to one person.
+            for seg in segments:
+                seg["speaker"] = "Unknown"
+            if valid_indices:
+                segments[valid_indices[0]]["speaker"] = "Speaker_1"
+        else:
+            embeddings = np.array(embeddings)
+            from sklearn.cluster import AgglomerativeClustering
+            from sklearn.metrics.pairwise import cosine_similarity
 
-        # 5. Sequential Speaker IDs (Appearance Order)
-        label_map = {}
-        next_id = 1
-        for label in refined_labels:
-            if label not in label_map:
-                label_map[label] = f"Speaker_{next_id}"
-                next_id += 1
-                
-        for i, idx in enumerate(valid_indices):
-            segments[idx]["speaker"] = label_map[refined_labels[i]]
+            # 3. Initial Clustering (Stable Base)
+            # Threshold 0.6 is more "mergy" for ECAPA, helping group the same voice
+            clusterer = AgglomerativeClustering(
+                n_clusters=None,
+                distance_threshold=0.6,
+                metric='cosine',
+                linkage='average'
+            )
+            labels = clusterer.fit_predict(embeddings)
 
-        # 6. Post-processing: Duration-based Cleanup
-        speaker_times = {}
-        for seg in segments:
-            spk = seg.get("speaker", "Unknown")
-            dur = float(seg.get("endSeconds", 0)) - float(seg.get("startSeconds", 0))
-            speaker_times[spk] = speaker_times.get(spk, 0) + dur
-            
-        total_time = sum(speaker_times.values())
-        # Merge speakers who speak < 3% of the time (likely outliers)
-        for spk, time in speaker_times.items():
-            if time < (total_time * 0.03) and len(speaker_times) > 1:
-                for i, seg in enumerate(segments):
-                    if seg.get("speaker") == spk:
-                        if i > 0: seg["speaker"] = segments[i-1]["speaker"]
-                        elif i < len(segments)-1: seg["speaker"] = segments[i+1]["speaker"]
+            # 4. SOTA Refinement: Centroid Re-assignment
+            # This fixes "flickering" and drift in short segments
+            centroids = {}
+            for idx, label in enumerate(labels):
+                if label not in centroids: centroids[label] = []
+                centroids[label].append(embeddings[idx])
+
+            for label in centroids:
+                centroids[label] = np.mean(centroids[label], axis=0)
+                centroids[label] /= (np.linalg.norm(centroids[label]) + 1e-6)
+
+            # Re-assign based on nearest centroid
+            refined_labels = []
+            centroid_keys = list(centroids.keys())
+            centroid_matrix = np.array([centroids[k] for k in centroid_keys])
+
+            similarities = cosine_similarity(embeddings, centroid_matrix)
+            refined_labels = [centroid_keys[i] for i in np.argmax(similarities, axis=1)]
+
+            # 5. Sequential Speaker IDs (Appearance Order)
+            label_map = {}
+            next_id = 1
+            for label in refined_labels:
+                if label not in label_map:
+                    label_map[label] = f"Speaker_{next_id}"
+                    next_id += 1
+
+            # Gallery IDs and global cluster IDs are different namespaces. An
+            # unembedded turn cannot safely inherit either cluster's identity.
+            for seg in segments:
+                seg["speaker"] = "Unknown"
+            for i, idx in enumerate(valid_indices):
+                segments[idx]["speaker"] = label_map[refined_labels[i]]
+
+            # Keep brief speakers: speaking duration is not identity evidence.
 
     # 7. Final Formatting
     for seg in segments:
         if "embedding" in seg: del seg["embedding"]
-        # Ensure we don't double-prefix if already formatted, and remove any existing [timestamp]
-        clean_text = seg.get('text', '')
-        if clean_text.startswith('['):
-            clean_text = clean_text[clean_text.find(']')+1:].strip()
-        seg["text"] = clean_text
 
     data["segments"] = segments
     data["text"] = "\n".join([f"{s.get('speaker', 'Speaker_1')}: {s['text']}" for s in segments])
@@ -129,11 +121,11 @@ def main():
     # 8. Save
     refined_json = json.dumps(data, indent=2).encode("utf-8")
     client.put_object(args.minio_bucket, args.transcript_key, io.BytesIO(refined_json), len(refined_json), content_type="application/json")
-    
+
     unique_speakers = sorted(list(set(s.get("speaker", "Speaker_1") for s in segments)))
     speaker_map_data = {"jobId": args.job_id, "speakers": unique_speakers}
-    client.put_object(args.minio_bucket, f"results/{args.job_id}/speaker_map.json", 
-                     io.BytesIO(json.dumps(speaker_map_data).encode("utf-8")), 
+    client.put_object(args.minio_bucket, f"results/{args.job_id}/speaker_map.json",
+                     io.BytesIO(json.dumps(speaker_map_data).encode("utf-8")),
                      len(json.dumps(speaker_map_data)), content_type="application/json")
 
     print(args.transcript_key)

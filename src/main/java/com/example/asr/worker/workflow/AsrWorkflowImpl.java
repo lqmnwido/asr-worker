@@ -78,6 +78,22 @@ public class AsrWorkflowImpl implements AsrWorkflow {
                                                                 .build())
                                                 .build());
 
+                DiarizationActivities recordingDiarization = Workflow.newActivityStub(
+                                DiarizationActivities.class,
+                                ActivityOptions.newBuilder()
+                                                .setTaskQueue(request.asrTaskQueue())
+                                                .setStartToCloseTimeout(Duration.ofHours(2))
+                                                .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
+                                                .build());
+
+                DiarizationActivities windowedRecordingDiarization = Workflow.newActivityStub(
+                                DiarizationActivities.class,
+                                ActivityOptions.newBuilder()
+                                                .setTaskQueue(request.asrTaskQueue())
+                                                .setStartToCloseTimeout(Duration.ofHours(4))
+                                                .setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(2).build())
+                                                .build());
+
                 AnalysisActivities analysisActivities = Workflow.newActivityStub(
                                 AnalysisActivities.class,
                                 ActivityOptions.newBuilder()
@@ -141,6 +157,18 @@ public class AsrWorkflowImpl implements AsrWorkflow {
                                         request.jobId(),
                                         request.targetBucket());
 
+                        // Keep histories created before this pipeline change replayable.
+                        int pipelineVersion = Workflow.getVersion("recording-speaker-timeline",
+                                        Workflow.DEFAULT_VERSION, 2);
+                        String timelineKey = null;
+                        if (pipelineVersion >= 1) {
+                                currentStep = "NORMALIZING";
+                                DiarizationActivities preparation = pipelineVersion >= 2
+                                                ? windowedRecordingDiarization : recordingDiarization;
+                                timelineKey = preparation.prepareRecording(normalizedKey,
+                                                request.jobId(), request.targetBucket());
+                        }
+
                         currentStep = "CHUNKING";
                         progressPercent = 10;
                         List<ChunkInfo> chunks = mediaActivities.chunkAudio(normalizedKey, request.jobId(),
@@ -155,8 +183,10 @@ public class AsrWorkflowImpl implements AsrWorkflow {
 
                                 // Transcribing Phase
                                 currentStep = "TRANSCRIBING";
-                                String segmentsJson = asrActivities.transcribeChunk(chunk, request.jobId(),
-                                                request.targetBucket());
+                                String segmentsJson = timelineKey == null
+                                                ? asrActivities.transcribeChunk(chunk, request.jobId(), request.targetBucket())
+                                                : asrActivities.transcribePreparedChunk(chunk, request.jobId(),
+                                                                request.targetBucket(), timelineKey);
                                 // Update progress: Transcribe contributes 30% total
                                 int transcribedProgress = Math.min(30, ((i + 1) * 30) / Math.max(totalChunks, 1));
                                 int diarizedProgress = Math.min(30, (i * 30) / Math.max(totalChunks, 1));

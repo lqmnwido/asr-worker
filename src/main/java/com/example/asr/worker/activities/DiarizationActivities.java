@@ -8,5 +8,8 @@ import io.temporal.activity.ActivityMethod;
 public interface DiarizationActivities {
 
     @ActivityMethod
+    String prepareRecording(String normalizedKey, String jobId, String bucket);
+
+    @ActivityMethod
     String diarizeChunk(ChunkInfo chunkInfo, String segmentsJson, String jobId, String bucket);
 }
