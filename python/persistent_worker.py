@@ -30,6 +30,7 @@ import json
 import torch
 from copy import deepcopy
 from pathlib import Path
+from runtime_paths import venv_python
 
 import logging
 import numpy as np
@@ -156,7 +157,7 @@ def prepare_recording(task):
             sys.stderr.flush()
 
         def run_window(wav, output, index, total):
-            isolated_python = Path(__file__).parent / "diarization-venv" / "bin" / "python"
+            isolated_python = venv_python(Path(__file__).parent / "diarization-venv")
             default_python = str(isolated_python) if isolated_python.exists() else sys.executable
             timeout = int(os.environ.get("DIARIZATION_TIMEOUT_SECONDS", "5400"))
             if timeout <= 0:

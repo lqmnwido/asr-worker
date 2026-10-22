@@ -39,6 +39,8 @@ public class PythonSidecarManager {
             ProcessBuilder pb = new ProcessBuilder(absPython, "-u", launcher, fullPath);
             Map<String, String> env = pb.environment();
             env.putAll(System.getenv());
+            env.put("PYTHONUTF8", "1");
+            env.put("PYTHONIOENCODING", "utf-8");
 
             // The launcher discovers CUDA libraries in the selected environment,
             // independent of the Python minor version or CUDA wheel profile.

@@ -54,9 +54,11 @@ class SetupRuntimeTests(unittest.TestCase):
     def test_platform_gates_native_mac_cpu_and_windows_wsl(self):
         setup.check_platform("cpu", "Darwin", "arm64")
         setup.check_platform("gpu", "Linux", "x86_64")
+        setup.check_platform("cpu", "Windows", "AMD64")
+        setup.check_platform("gpu", "Windows", "AMD64")
         for mode, system, machine in (("gpu", "Darwin", "arm64"),
                                        ("cpu", "Darwin", "x86_64"),
-                                       ("cpu", "Windows", "AMD64")):
+                                       ("cpu", "Windows", "ARM64")):
             with self.assertRaises(ValueError):
                 setup.check_platform(mode, system, machine)
 

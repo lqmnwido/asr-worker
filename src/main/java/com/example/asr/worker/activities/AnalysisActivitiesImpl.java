@@ -87,7 +87,7 @@ public class AnalysisActivitiesImpl implements AnalysisActivities {
         this.mergeSummariesScriptPath = Path.of(mergeSummariesScriptPath).toAbsolutePath().toString();
         this.finalizeSummaryScriptPath = Path.of(finalizeSummaryScriptPath).toAbsolutePath().toString();
         this.mergeThemesScriptPath = Path.of(mergeThemesScriptPath).toAbsolutePath().toString();
-        this.workingDir = Path.of(workingDir);
+        this.workingDir = Path.of(workingDir).toAbsolutePath().normalize();
     }
 
     @Override

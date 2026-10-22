@@ -49,7 +49,7 @@ public class DiarizationActivitiesImpl implements DiarizationActivities {
         this.minioAccessKey = minioAccessKey;
         this.minioSecretKey = minioSecretKey;
         this.sidecarManager = sidecarManager;
-        this.workingDir = Path.of(workingDir);
+        this.workingDir = Path.of(workingDir).toAbsolutePath().normalize();
     }
 
     @PostConstruct

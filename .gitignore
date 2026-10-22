@@ -3,6 +3,7 @@
 __pycache__/
 *.pyc
 /target/
+/work/
 /.env
 /.env.*
 !/.env.example

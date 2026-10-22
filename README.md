@@ -3,18 +3,17 @@
 Spring Boot worker for audio transcription, speaker detection and meeting
 analysis using Temporal, MinIO, Faster-Whisper and pyannote.
 
-Copy `.env.example` to `.env` and supply your service credentials and Hugging Face
-token. The example includes the ASR model, language, diarization, audio cleanup
+Copy `.env.example` to `.env` (or use `install/env.windows.example` on native
+Windows) and supply your service credentials and Hugging Face token. The example includes the ASR model, language, diarization, audio cleanup
 and optional proofreading settings. `TRANSCRIPTION.md` is kept as local notes
 and excluded from Git.
 
 ## Operating system tutorials
 
 Choose the instructions for your host, then follow the shared `.env` setup below.
-The current implementation uses Bash scripts and `bin/python` environment paths.
-Windows setup therefore runs inside WSL2; native PowerShell execution of the
-worker is not covered. These tutorials do not establish that every OS/CPU
-combination has been tested.
+Linux/macOS use Bash and `bin/python`; native Windows uses PowerShell and
+`Scripts/python.exe`. Windows users can choose native installation or WSL2.
+These tutorials do not establish that every OS/CPU combination has been tested.
 
 The speaker dependency architecture distinction follows the
 [PyTorch 2.8 wheel listings](https://download.pytorch.org/whl/cpu/torch/), which
@@ -26,7 +25,7 @@ in its [Python 3.12](https://formulae.brew.sh/formula/python@3.12),
 | Host | Installation route | GPU behavior |
 | --- | --- | --- |
 | Ubuntu 24.04 / compatible Linux | Native Linux tutorial | CPU initially; NVIDIA CUDA requires compatible drivers and packages. |
-| Windows 10/11 with WSL2 support | Ubuntu 24.04 under WSL2 | CPU initially; CUDA must work inside WSL and both Python environments. |
+| Windows 10/11 x64 | Native PowerShell tutorial; WSL2 is optional | CPU or compatible NVIDIA CUDA; both Python environments are checked. |
 | macOS on Apple Silicon | Homebrew and native CPU environments, or Linux container | This worker selects CPU on Mac; Apple MPS is not selected by its ASR code. |
 | macOS on Intel | Linux x86-64 container or Ubuntu VM | Use CPU; the pinned speaker runtime has no PyTorch 2.8 macOS Intel wheel. |
 | Other Linux distributions | Install equivalent dependencies or use the Linux container route | Package names and Python availability vary. |
@@ -58,7 +57,125 @@ Continue with **Setup and loading `.env`**. The example `/usr/bin/ffmpeg` and
 `/usr/bin/ffprobe` paths normally match this package installation; verify with
 `command -v ffmpeg` and `command -v ffprobe`.
 
-### Windows: Ubuntu under WSL2
+### Windows: native PowerShell, without Docker or WSL
+
+Install **64-bit Python 3.12**, **Java 21 JDK**, **Maven**, **Git**, **FFmpeg with
+FFprobe**, and the **Microsoft Visual C++ 2015-2022 x64 Redistributable**. Use the
+official [Python downloads](https://www.python.org/downloads/windows/),
+[Java builds](https://adoptium.net/temurin/releases/?version=21),
+[Maven installation guide](https://maven.apache.org/install.html),
+[Git for Windows](https://git-scm.com/downloads/win),
+[FFmpeg Windows downloads](https://ffmpeg.org/download.html#build-windows), and
+[Microsoft C++ runtime](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist).
+Add the installed executable directories to PATH and reopen PowerShell.
+These system prerequisites are not installed by the Python setup scripts.
+
+Verify the tools from PowerShell:
+
+```powershell
+py -3.12 --version
+java -version
+mvn -version
+git --version
+ffmpeg -version
+ffprobe -version
+```
+
+`mvn -version` must report Java 21. Set `JAVA_HOME` to the Java 21 JDK directory
+if another installed Java is selected. Then clone and enter the checkout:
+
+```powershell
+git clone https://kai.2enapps.my/d-reams/demo/temporal-worker.git
+Set-Location temporal-worker
+git switch develop/workerV1.2.0
+```
+
+Choose **one** mode. CPU setup:
+
+```powershell
+.\install\setup_cpu.ps1 -DryRun
+.\install\setup_cpu.ps1
+```
+
+Or NVIDIA GPU setup:
+
+```powershell
+nvidia-smi
+.\install\setup_gpu.ps1 -DryRun
+.\install\setup_gpu.ps1
+```
+
+PowerShell installers now run natively by default. They select Python 3.12,
+3.11 or 3.10, create separate Windows environments, install matching requirements
+and verify the runtime. GPU detection uses Windows driver thresholds. An explicit
+interpreter can be passed with `-PythonExecutable 'C:/Path To/Python/python.exe'`.
+Do not share a virtual environment created by Linux/WSL with native Windows.
+
+Create `.env` without overwriting an existing configuration:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item install/env.windows.example .env }
+notepad .env
+```
+
+Configure your actual Temporal, MinIO and Ollama endpoints/credentials and
+`HF_TOKEN`, and check these native Windows values:
+
+```dotenv
+PYTHON_EXECUTABLE=python/venv/Scripts/python.exe
+DIARIZATION_PYTHON=python/diarization-venv/Scripts/python.exe
+FFMPEG_PATH=ffmpeg.exe
+FFPROBE_PATH=ffprobe.exe
+ASR_WORK_DIR=./work
+DIARIZATION_DEVICE=cpu
+```
+
+Use `DIARIZATION_DEVICE=cuda` after successful GPU setup. Forward slashes work in
+these Python/Java paths and avoid backslash escapes in quoted dotenv values.
+`work/` is ignored by Git. For an existing Linux `.env`, merge these native path
+changes while preserving service credentials; copying the Windows template is
+not required if the file already exists.
+
+Start the worker directly from PowerShell:
+
+```powershell
+.\install\start_worker.ps1
+```
+
+The start script reads `.env` as data, resolves FFmpeg/FFprobe executable names
+through PATH, and launches Maven with the same settings for Java and Python.
+The application command remains **`mvn spring-boot:run`**; the PowerShell script
+prepares its environment and invokes that exact command. You can run Maven
+directly when the equivalent environment variables (including absolute FFmpeg
+and FFprobe paths) are already set in the current PowerShell process.
+It does not execute `.env` as PowerShell commands or print its secret values.
+For custom environment locations, pass `-PythonExecutable` to the start script
+as well as configuring the matching paths in `.env`.
+
+If execution policy blocks scripts, invoke only that process with an override:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\setup_gpu.ps1 -DryRun
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\start_worker.ps1
+```
+
+Windows runtime loading registers the selected environment's DLL directories;
+ASR uses its PyTorch CUDA/cuDNN DLLs. For pyannote, the worker reads normalized
+audio with SoundFile and passes waveform tensors directly. It does not require
+TorchCodec's file decoder for that route. TorchCodec may warn about unavailable
+file decoding on Windows; the installer checks the waveform route actually used
+by this application. Standalone scripts that use TorchCodec to decode files
+would need a separately working decoder installation. See the
+[TorchCodec 0.7 release notes](https://github.com/meta-pytorch/torchcodec/releases/tag/v0.7.0)
+for Windows packaging distinctions.
+
+Temporal, MinIO and Ollama still need to be reachable, but the worker itself
+does not require Docker or WSL. Native Windows installation/execution has not
+been run on a Windows host in this workspace; the platform branches, PowerShell
+scripts and waveform input path have targeted checks. Run a short recording on
+the Windows destination before submitting a long meeting.
+
+### Windows: optional Ubuntu under WSL2
 
 Open PowerShell **as Administrator** and install Ubuntu:
 
@@ -221,8 +338,10 @@ for platform-specific invocation details. `.env.container` is ignored by Git.
 ### What has been verified
 
 Source checks, Python tests, Java tests and short audio processing were run in the
-current Linux workspace. Windows/WSL, macOS and Docker sections are installation
-tutorials based on the code and upstream documentation, not completed runtime
+current Linux workspace. Native Windows paths, DLL registration, installer
+selection and PowerShell syntax/routing have targeted checks from Linux.
+Windows/WSL, macOS and Docker sections are installation tutorials based on the
+code and upstream documentation, not completed runtime
 certifications. Validate imports, tool paths, service connections and a short
 recording on the destination host before relying on it for long meetings.
 
@@ -244,7 +363,8 @@ values. `.env` is ignored by Git. `.env.example` contains placeholders only.
 
 The [install guide](install/README.md) covers CPU/GPU selection, PowerShell/WSL
 wrappers and requirements-only installation. Preview and install both isolated
-environments using **one** mode:
+environments using **one** mode. The following are Linux/macOS/WSL Bash commands;
+native Windows users should use the PowerShell tutorial above:
 
 ```bash
 bash install/setup_cpu.sh --dry-run
@@ -274,7 +394,9 @@ Installer entry points and dependency lists are grouped under `install/`:
 | --- | --- |
 | `install/setup_cpu.sh` | Linux/WSL2 and Apple Silicon macOS CPU setup. |
 | `install/setup_gpu.sh` | NVIDIA Linux/WSL2 setup with driver/GPU detection and compatible CUDA selection. |
-| `install/setup_cpu.ps1`, `install/setup_gpu.ps1` | Windows PowerShell wrappers that run setup inside an existing WSL2 Ubuntu distribution. |
+| `install/setup_cpu.ps1`, `install/setup_gpu.ps1` | Native Windows installers; add `-UseWSL` for the optional WSL route. |
+| `install/start_worker.ps1` | Native Windows startup with dotenv loading and tool-path resolution. |
+| `install/env.windows.example` | Native Windows configuration template. |
 | `install/requirements.txt` | Shared ASR application dependencies. |
 | `install/requirements-diarization.txt` | Shared speaker application dependencies. |
 | `install/requirements-pytorch-*` | Explicit CPU or CUDA PyTorch/TorchAudio/TorchVision profiles. |

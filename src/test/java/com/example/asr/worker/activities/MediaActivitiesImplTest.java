@@ -46,8 +46,11 @@ class MediaActivitiesImplTest {
             uploaded.put(args.object(), args.stream().readAllBytes());
             return null;
         }).when(storage).putObject(any(PutObjectArgs.class));
+        Path current = Path.of("").toAbsolutePath();
+        String workingDirectory = current.getRoot().equals(directory.getRoot())
+                ? current.relativize(directory).toString() : directory.toString();
         MediaActivitiesImpl media = new MediaActivitiesImpl(storage, "bucket", ffmpeg.toString(),
-                ffprobe.toString(), directory.toString(), 30, "auto", python.toString());
+                ffprobe.toString(), workingDirectory, 30, "auto", python.toString());
 
         assertEquals("normalized/job/audio.wav", media.validateAndNormalize("uploads/source.wav", "job", "bucket"));
         assertEquals(3, uploaded.size());

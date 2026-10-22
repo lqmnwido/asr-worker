@@ -4,7 +4,7 @@ Run from the repository root after installing Python 3.10-3.12 (prefer 3.12),
 FFmpeg and FFprobe. Java 21 and Maven are also needed to run the application.
 Stop the worker before updating an environment that it currently uses.
 
-## Linux and Windows WSL2
+## Linux and Windows WSL2 (Bash)
 
 Preview without creating environments or downloading packages:
 
@@ -22,6 +22,8 @@ bash install/setup_cpu.sh
 ```bash
 bash install/setup_gpu.sh
 ```
+
+Native Windows PowerShell uses the `.ps1` commands below.
 
 GPU setup queries `nvidia-smi` for every GPU's name, driver and compute capability,
 and the driver's advertised maximum CUDA version. It chooses the newest
@@ -73,48 +75,86 @@ route because the pinned PyTorch 2.8 speaker runtime has no native Intel Mac whe
 See the main [README](../README.md#operating-system-tutorials) for Java, Maven,
 service endpoints and the container tutorial.
 
-## Windows PowerShell
+## Native Windows PowerShell
 
-These wrappers run the same installers **inside an existing WSL2 Ubuntu**. They
-do not create native Windows virtual environments or install WSL automatically.
-Install Ubuntu first from an administrator PowerShell:
+The `.ps1` entry points install **native Windows environments by default**.
+They do not need WSL or Docker. Install 64-bit Python 3.12, FFmpeg/FFprobe, Java
+21, Maven, Git and the Microsoft Visual C++ x64 runtime first, and reopen
+PowerShell after updating PATH. See the main [native Windows tutorial](../README.md#windows-native-powershell-without-docker-or-wsl).
 
-```powershell
-wsl --install -d Ubuntu-24.04
-```
-
-After completing its first-run setup and installing the Linux prerequisites,
-preview from a Windows checkout accessible to that distribution:
+From the repository root, choose one mode:
 
 ```powershell
 .\install\setup_cpu.ps1 -DryRun
-.\install\setup_gpu.ps1 -DryRun
+.\install\setup_cpu.ps1
 ```
 
-Install one mode:
-
 ```powershell
-.\install\setup_cpu.ps1
+nvidia-smi
+.\install\setup_gpu.ps1 -DryRun
 .\install\setup_gpu.ps1
 ```
 
-Choose your installed distribution if it has a different name:
+The helper first tries the Windows Python launcher for versions 3.12, 3.11 and
+3.10, then compatible Python executables on PATH. You can specify the interpreter:
 
 ```powershell
-.\install\setup_gpu.ps1 -Distribution Ubuntu -Cuda cu128 -Component diarization
+.\install\setup_gpu.ps1 -PythonExecutable 'C:/Path To/Python/python.exe' -Cuda cu128 -Component diarization
 ```
 
-If local PowerShell execution policy blocks the script, a process-scoped command
-can run it without changing the machine-wide policy:
+It creates `python/venv/Scripts/python.exe` and
+`python/diarization-venv/Scripts/python.exe`, uses Windows NVIDIA driver minimums,
+and registers DLL directories for import/runtime checks. Windows GPU builds use
+the CUDA/cuDNN DLLs bundled in PyTorch; the Linux-only NVIDIA pip packages are
+excluded by requirements markers.
+
+Create and edit the Windows configuration, preserving an existing `.env`:
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item install/env.windows.example .env }
+notepad .env
+.\install\start_worker.ps1
+```
+
+For GPU setup change `DIARIZATION_DEVICE` to `cuda` before starting. The start
+script loads `.env` safely as data, resolves FFmpeg/FFprobe through PATH and
+starts Maven with those values available to both Java and Python. It expects the
+default main environment unless you pass `-PythonExecutable` for a custom one.
+It invokes `mvn spring-boot:run`; Maven remains the application launcher. Direct
+Maven invocation works when the same environment/tool paths are already set.
+Relative `ASR_WORK_DIR=./work` is resolved to an absolute working directory by
+the worker. The generated `work/` directory is ignored by Git.
+
+If PowerShell execution policy blocks scripts, use a process-scoped invocation:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\setup_gpu.ps1 -DryRun
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\start_worker.ps1
 ```
 
-The worker must subsequently run in that same WSL environment, with Linux `.env`
-paths. A checkout under `~/Projects` inside WSL is preferable for actual work;
-run the Bash installers directly from its Ubuntu terminal in that case. The
-PowerShell wrappers require that their checkout can be translated by `wslpath`.
+The worker supplies predecoded waveform tensors to pyannote, using SoundFile to
+read normalized WAVs. Native Windows checks verify this input route. They do
+not require TorchCodec's separate file decoder to work on GPU; an upstream
+warning about that optional decoder does not mean waveform inference is broken.
+See [TorchCodec 0.7 Windows packaging](https://github.com/meta-pytorch/torchcodec/releases/tag/v0.7.0).
+Other applications that ask TorchCodec to open audio/video files need their own
+working decoder installation. No model weights are fetched by these checks.
+
+### Optional WSL route
+
+WSL remains available explicitly through `-UseWSL`. First install and configure
+Ubuntu with `wsl --install -d Ubuntu-24.04`, then its Linux prerequisites. From a
+Windows checkout accessible to the distribution:
+
+```powershell
+.\install\setup_cpu.ps1 -UseWSL -DryRun
+.\install\setup_gpu.ps1 -UseWSL -Distribution Ubuntu-24.04
+```
+
+That mode creates Linux `bin/python` environments, and the worker must run in
+WSL afterward. Do not share virtual environments across native Windows and WSL.
+For a checkout in `~/Projects` inside Ubuntu, run the Bash entry points there
+instead. Only WSL mode uses `wslpath` to translate the checkout location.
 
 ## Components and environment locations
 
@@ -125,8 +165,9 @@ bash install/setup_cpu.sh --component asr
 bash install/setup_gpu.sh --component diarization
 ```
 
-The defaults remain `python/venv` for ASR and `python/diarization-venv` for
-speakers. They are separate because their NumPy requirements differ. To use
+The default directories remain `python/venv` for ASR and `python/diarization-venv`
+for speakers. Executables use `Scripts/python.exe` on Windows and `bin/python`
+on Linux/macOS. They are separate because their NumPy requirements differ. To use
 other directories or an explicit interpreter:
 
 ```bash
@@ -174,11 +215,21 @@ For GPU, run the GPU dry-run first to identify the profile; substitute its match
 GPU files in those pip commands. The manual commands do not run the installer's
 post-install checks and do not automatically detect a compatible CUDA version.
 
+The equivalent manual CPU installation in native Windows PowerShell is:
+
+```powershell
+py -3.12 -m venv python/venv
+py -3.12 -m venv python/diarization-venv
+.\python\venv\Scripts\python.exe -m pip install -r install/requirements-pytorch-cpu.txt -r install/requirements.txt
+.\python\diarization-venv\Scripts\python.exe -m pip install -r install/requirements-diarization-pytorch-cpu.txt -r install/requirements-diarization.txt
+```
+
 ## Checks and `.env` after installation
 
 The installer checks package dependencies, component imports and, in GPU mode,
 actual PyTorch matrix execution on each visible device plus ASR CUDA library
-loading. It does not download transcription/speaker model weights or benchmark
+loading. Native Windows speaker checks use the predecoded waveform route;
+other platforms additionally check TorchCodec decoder imports. It does not download transcription/speaker model weights or benchmark
 recognition accuracy. Those still need the short-recording check in the main README.
 
 ### Hugging Face token and model downloads
@@ -212,7 +263,8 @@ through `DIARIZATION_MODEL`. Removing `HF_TOKEN` from `.env` also requires clear
 any already-exported token and restarting the worker. A fresh container/user or
 cleared cache needs the files transferred or authenticated downloads again.
 
-Set these values in the worker's `.env` (use the printed paths for custom locations):
+Set these values in the worker's `.env` on Linux/macOS (native Windows uses
+`install/env.windows.example`; use the printed paths for custom locations):
 
 ```dotenv
 PYTHON_EXECUTABLE=python/venv/bin/python
@@ -224,3 +276,11 @@ For GPU setup, use `DIARIZATION_DEVICE=cuda` instead. Supply your own `HF_TOKEN`
 and configure Temporal, MinIO and Ollama as described in the main README. Export
 `.env` and restart the worker. The legacy `python/setup_diarization.sh` still
 exists for old deployments; the new installers do not require it.
+
+## Verification limits
+
+Installer selection, Windows paths, DLL handling, dotenv loading and PowerShell
+syntax/argument routing have automated checks from the Linux development host.
+Native Windows full installation and a real Windows transcription job have not
+been executed here. Run the checks and a short recording on your Windows host;
+package installation or import failures are reported rather than bypassed.

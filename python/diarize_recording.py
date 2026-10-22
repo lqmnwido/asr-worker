@@ -5,6 +5,10 @@ import gc
 import json
 import os
 from pathlib import Path
+import sys
+
+from runtime_paths import activate_dll_directories
+activate_dll_directories(sys.prefix)
 
 import numpy as np
 import soundfile as sf

@@ -4,20 +4,12 @@ from pathlib import Path
 import os
 import subprocess
 import time
+from runtime_paths import runtime_environment
 
 
 def speaker_environment(python_executable):
-    environment = os.environ.copy()
     prefix = Path(python_executable).absolute().parent.parent
-    # Current ASR/speaker profiles use CUDA 12. Ignore leftover CUDA 13 bundles
-    # when an existing environment is switched to a supported wheel profile.
-    libraries = sorted(path for path in prefix.glob("lib/python*/site-packages/nvidia/*/lib")
-                       if path.parent.name != "cu13")
-    libraries += sorted(prefix.glob("lib/python*/site-packages/torch/lib"))
-    if libraries:
-        previous = environment.get("LD_LIBRARY_PATH", "")
-        environment["LD_LIBRARY_PATH"] = ":".join(str(path) for path in libraries) + (":" + previous if previous else "")
-    return environment
+    return runtime_environment(prefix)
 
 
 def run_speaker_command(command, log_path, timeout, progress, environment=None):

@@ -52,7 +52,7 @@ public class AsrActivitiesImpl implements AsrActivities {
         this.objectMapper = objectMapper;
         this.bucket = bucket;
         this.sidecarManager = sidecarManager;
-        this.workingDir = Path.of(workingDir);
+        this.workingDir = Path.of(workingDir).toAbsolutePath().normalize();
     }
 
     @PostConstruct

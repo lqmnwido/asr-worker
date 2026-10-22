@@ -46,7 +46,7 @@ public class MediaActivitiesImpl implements MediaActivities {
         this.bucket = bucket;
         this.ffmpegPath = Path.of(ffmpegPath).toAbsolutePath().toString();
         this.ffprobePath = Path.of(ffprobePath).toAbsolutePath().toString();
-        this.workingDir = Path.of(workingDir);
+        this.workingDir = Path.of(workingDir).toAbsolutePath().normalize();
         this.chunkSeconds = chunkSeconds;
         this.audioFilter = audioFilter;
         this.pythonExecutable = Path.of(pythonExecutable).toAbsolutePath().toString();
