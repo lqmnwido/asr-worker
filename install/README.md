@@ -113,15 +113,15 @@ Create and edit the Windows configuration, preserving an existing `.env`:
 ```powershell
 if (-not (Test-Path .env)) { Copy-Item install/env.windows.example .env }
 notepad .env
-.\install\start_worker.ps1
+.\install\load_env.ps1
+mvn spring-boot:run
 ```
 
-For GPU setup change `DIARIZATION_DEVICE` to `cuda` before starting. The start
-script loads `.env` safely as data, resolves FFmpeg/FFprobe through PATH and
-starts Maven with those values available to both Java and Python. It expects the
-default main environment unless you pass `-PythonExecutable` for a custom one.
-It invokes `mvn spring-boot:run`; Maven remains the application launcher. Direct
-Maven invocation works when the same environment/tool paths are already set.
+For GPU setup change `DIARIZATION_DEVICE` to `cuda` before starting. The env-only
+loader reads `.env` as data and resolves FFmpeg/FFprobe through PATH in the
+current PowerShell process. Then run Maven yourself. It expects the default
+main environment unless you pass `-PythonExecutable` for a custom one. The
+optional `start_worker.ps1` combines loading and Maven startup.
 Relative `ASR_WORK_DIR=./work` is resolved to an absolute working directory by
 the worker. The generated `work/` directory is ignored by Git.
 
@@ -129,8 +129,12 @@ If PowerShell execution policy blocks scripts, use a process-scoped invocation:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\setup_gpu.ps1 -DryRun
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\start_worker.ps1
 ```
+
+To allow the env-only loader in the current session if policy blocks it, use
+`Set-ExecutionPolicy -Scope Process Bypass` there. Do not launch `load_env.ps1`
+in a separate PowerShell process: its environment changes would not reach the
+terminal where you subsequently start Maven.
 
 The worker supplies predecoded waveform tensors to pyannote, using SoundFile to
 read normalized WAVs. Native Windows checks verify this input route. They do
@@ -157,6 +161,39 @@ For a checkout in `~/Projects` inside Ubuntu, run the Bash entry points there
 instead. Only WSL mode uses `wslpath` to translate the checkout location.
 
 ## Components and environment locations
+
+### Starting the worker after installation
+
+Linux/macOS/WSL:
+
+```bash
+source install/load_env.sh
+mvn spring-boot:run
+```
+
+Native Windows:
+
+```powershell
+.\install\load_env.ps1
+mvn spring-boot:run
+```
+
+These loaders **only set environment variables**; they do not start Maven or
+install packages. After editing `.env`, stop the current worker with Ctrl+C,
+reload the settings, and run Maven again. In Bash use `source` to retain exports
+in the current terminal; on macOS enter Bash first if your shell is Zsh.
+Do not rerun package setup just to apply configuration changes. The Bash loader
+uses the repository's `.env` and main Python environment by default. Run Maven
+from the repository root. Optional overrides:
+
+```bash
+source install/load_env.sh --env-file /path/to/worker.env --python-executable /path/to/venv/bin/python
+```
+
+The existing `start_worker.ps1` remains an optional Windows shortcut that loads
+settings and starts Maven together. In production, configure the service manager
+to supply environment variables to `java -jar`; loading settings in an interactive
+terminal does not update a separately running production service.
 
 Both components are installed by default. To update only one:
 

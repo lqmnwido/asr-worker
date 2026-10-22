@@ -136,28 +136,31 @@ these Python/Java paths and avoid backslash escapes in quoted dotenv values.
 changes while preserving service credentials; copying the Windows template is
 not required if the file already exists.
 
-Start the worker directly from PowerShell:
+Load the settings, then start Maven directly from PowerShell:
 
 ```powershell
-.\install\start_worker.ps1
+.\install\load_env.ps1
+mvn spring-boot:run
 ```
 
-The start script reads `.env` as data, resolves FFmpeg/FFprobe executable names
-through PATH, and launches Maven with the same settings for Java and Python.
-The application command remains **`mvn spring-boot:run`**; the PowerShell script
-prepares its environment and invokes that exact command. You can run Maven
-directly when the equivalent environment variables (including absolute FFmpeg
-and FFprobe paths) are already set in the current PowerShell process.
-It does not execute `.env` as PowerShell commands or print its secret values.
-For custom environment locations, pass `-PythonExecutable` to the start script
-as well as configuring the matching paths in `.env`.
+`load_env.ps1` only loads `.env` into the current terminal and resolves
+FFmpeg/FFprobe executable names through PATH. It does not start Maven or install
+packages. It reads values as data and does not print secrets. After editing
+`.env`, stop the worker with Ctrl+C, run the loader again, then run Maven again.
+For custom environment locations, pass `-PythonExecutable` to the loader and
+configure the matching paths in `.env`. The optional `start_worker.ps1` combines
+loading settings and starting Maven in a single command.
 
 If execution policy blocks scripts, invoke only that process with an override:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\setup_gpu.ps1 -DryRun
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install\start_worker.ps1
 ```
+
+For the env-only loader, use a process-scoped execution policy in the **current**
+PowerShell session if required: `Set-ExecutionPolicy -Scope Process Bypass`, then
+run `load_env.ps1` and Maven there. Launching the loader in a separate PowerShell
+process cannot set environment variables in its parent terminal.
 
 Windows runtime loading registers the selected environment's DLL directories;
 ASR uses its PyTorch CUDA/cuDNN DLLs. For pyannote, the worker reads normalized
@@ -396,6 +399,7 @@ Installer entry points and dependency lists are grouped under `install/`:
 | `install/setup_gpu.sh` | NVIDIA Linux/WSL2 setup with driver/GPU detection and compatible CUDA selection. |
 | `install/setup_cpu.ps1`, `install/setup_gpu.ps1` | Native Windows installers; add `-UseWSL` for the optional WSL route. |
 | `install/start_worker.ps1` | Native Windows startup with dotenv loading and tool-path resolution. |
+| `install/load_env.sh`, `install/load_env.ps1` | Load `.env` only into the current terminal; run Maven yourself afterward. |
 | `install/env.windows.example` | Native Windows configuration template. |
 | `install/requirements.txt` | Shared ASR application dependencies. |
 | `install/requirements-diarization.txt` | Shared speaker application dependencies. |
@@ -409,10 +413,28 @@ If hardware or driver checks fail, it stops rather than silently installing CPU
 packages. Existing NVIDIA drivers are never changed. See the
 [install guide](install/README.md) for selection limits and manual pip commands.
 
-Spring Boot does not automatically load this repository's `.env`. The persistent
-Python worker does, but Java also needs the service addresses, tool paths and
-audio filter. Export the file before starting Maven so both processes use the
-same settings:
+Spring Boot does not automatically load this repository's `.env`. On
+Linux/macOS/WSL, open Bash and load settings into that terminal before Maven:
+
+```bash
+source install/load_env.sh
+mvn spring-boot:run
+```
+
+The loader only exports settings; Maven starts the worker. Use `source`, not
+`bash install/load_env.sh`, so the exports remain in the current terminal. In
+macOS's default Zsh, enter `bash` first. After editing `.env`, stop the worker
+with Ctrl+C, repeat the loader, and run Maven again. Setup/install scripts do not
+need to run again. Native Windows uses `install/load_env.ps1` followed by Maven.
+For a custom file or main Python environment:
+
+```bash
+source install/load_env.sh --env-file /path/to/worker.env --python-executable /path/to/venv/bin/python
+```
+
+The loaders do not change the saved `.env` file.
+
+Alternatively, export a shell-compatible `.env` before starting Maven manually:
 
 ```bash
 set -a
